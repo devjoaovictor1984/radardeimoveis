@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Política de Privacidade — Radar de Imóveis</title>
+  <meta name="description" content="Política de Privacidade da extensão Radar de Imóveis.">
+  <style>
+    :root{
+      --bg:#0b1020;
+      --panel:#111a33;
+      --panel-2:#0f1730;
+      --text:#eef2ff;
+      --muted:#aab5d6;
+      --line:rgba(255,255,255,.10);
+      --accent:#ff7a00;
+      --accent-2:#ff9a3d;
+      --ok:#54d48c;
+      --warn:#ffd166;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;
+      font-family:Inter,Segoe UI,Roboto,Arial,sans-serif;
+      background:linear-gradient(180deg,#090d18 0%, #0b1020 100%);
+      color:var(--text);
+      line-height:1.6;
+    }
+    .wrap{
+      width:min(980px, calc(100% - 32px));
+      margin:0 auto;
+      padding:32px 0 64px;
+    }
+    .hero{
+      background:radial-gradient(circle at top right, rgba(255,122,0,.18), transparent 35%), linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,.02));
+      border:1px solid var(--line);
+      border-radius:24px;
+      padding:28px;
+      box-shadow:0 20px 50px rgba(0,0,0,.28);
+    }
+    .badge{
+      display:inline-block;
+      background:rgba(255,122,0,.14);
+      color:#ffd5b0;
+      border:1px solid rgba(255,122,0,.35);
+      border-radius:999px;
+      padding:6px 12px;
+      font-size:12px;
+      font-weight:700;
+      letter-spacing:.04em;
+      text-transform:uppercase;
+    }
+    h1{
+      margin:14px 0 8px;
+      font-size:clamp(30px,4vw,44px);
+      line-height:1.1;
+    }
+    .lead{
+      margin:0;
+      font-size:18px;
+      color:var(--muted);
+      max-width:760px;
+    }
+    .meta{
+      margin-top:18px;
+      display:flex;
+      flex-wrap:wrap;
+      gap:12px;
+      color:var(--muted);
+      font-size:14px;
+    }
+    .grid{
+      display:grid;
+      grid-template-columns:1fr;
+      gap:18px;
+      margin-top:22px;
+    }
+    .card{
+      background:linear-gradient(180deg, rgba(17,26,51,.98), rgba(15,23,48,.98));
+      border:1px solid var(--line);
+      border-radius:22px;
+      padding:24px;
+    }
+    h2{
+      margin:0 0 12px;
+      font-size:24px;
+      line-height:1.2;
+    }
+    h3{
+      margin:18px 0 8px;
+      font-size:18px;
+    }
+    p, li{
+      color:var(--muted);
+      font-size:16px;
+    }
+    ul{
+      margin:10px 0 0 18px;
+      padding:0;
+    }
+    a{
+      color:var(--accent-2);
+      text-decoration:none;
+    }
+    a:hover{text-decoration:underline}
+    .note{
+      border-left:4px solid var(--accent);
+      padding:10px 14px;
+      background:rgba(255,122,0,.08);
+      border-radius:12px;
+      color:#ffe3cc;
+      margin-top:14px;
+    }
+    .mini{
+      color:var(--muted);
+      font-size:14px;
+    }
+    footer{
+      margin-top:26px;
+      color:var(--muted);
+      font-size:14px;
+      text-align:center;
+    }
+    code{
+      color:#fff1db;
+      background:rgba(255,255,255,.06);
+      padding:2px 6px;
+      border-radius:8px;
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section class="hero">
+      <span class="badge">Política de Privacidade</span>
+      <h1>Radar de Imóveis</h1>
+      <p class="lead">Esta política explica quais dados a extensão Radar de Imóveis trata, como esses dados são usados e o que não é feito com eles.</p>
+      <div class="meta">
+        <span>Vigência: 04/04/2026</span>
+        <span>Produto: Extensão Chrome Radar de Imóveis</span>
+        <span>Responsável: AGÊNCIA JVV</span>
+      </div>
+    </section>
+
+    <section class="grid">
+      <article class="card">
+        <h2>1. Resumo objetivo</h2>
+        <p>O Radar de Imóveis foi desenvolvido para ajudar corretores de imóveis a cadastrar anúncios manualmente, organizar imóveis por conjunto comparável e visualizar informações estatísticas da própria base cadastrada pelo usuário.</p>
+        <p>Na versão atual, a extensão <strong>não cria conta de usuário</strong>, <strong>não exige login</strong>, <strong>não vende dados</strong>, <strong>não compartilha dados com terceiros</strong> e <strong>não envia automaticamente a base cadastrada para servidores externos</strong>.</p>
+        <div class="note">Os dados ficam armazenados localmente no navegador por meio do <code>chrome.storage.local</code>, para permitir o funcionamento da extensão no próprio dispositivo do usuário.</div>
+      </article>
+
+      <article class="card">
+        <h2>2. Quais dados a extensão trata</h2>
+        <p>A extensão trata apenas os dados que o próprio usuário decide cadastrar manualmente na ferramenta. Esses dados podem incluir:</p>
+        <ul>
+          <li>título do imóvel;</li>
+          <li>link do anúncio;</li>
+          <li>preço do imóvel;</li>
+          <li>data de registro;</li>
+          <li>status do anúncio;</li>
+          <li>conjunto comparável;</li>
+          <li>tipologia ou arquitetura;</li>
+          <li>cidade ou bairro;</li>
+          <li>observação curta e observações livres;</li>
+          <li>histórico interno de alterações de preço e status dentro da própria base local.</li>
+        </ul>
+        <p>A extensão não coleta automaticamente senhas, dados bancários, documentos pessoais, localização precisa, histórico de navegação completo, conteúdo de e-mails, mensagens, credenciais de login ou informações de saúde.</p>
+      </article>
+
+      <article class="card">
+        <h2>3. Como os dados são usados</h2>
+        <p>Os dados cadastrados são usados exclusivamente para as funcionalidades da própria extensão, incluindo:</p>
+        <ul>
+          <li>salvar e exibir a base de imóveis do usuário;</li>
+          <li>organizar imóveis por conjunto comparável;</li>
+          <li>permitir filtros e busca interna;</li>
+          <li>impedir duplicidade óbvia por link cadastrado;</li>
+          <li>calcular indicadores como mediana, P25, P75, mínimo, máximo e faixa de preços;</li>
+          <li>mostrar histórico de mudanças feito dentro da própria base do usuário.</li>
+        </ul>
+        <p>Esses dados não são usados para publicidade comportamental, perfilização de crédito, venda de audiência, corretagem de dados ou envio a terceiros para finalidades não relacionadas ao objetivo da extensão.</p>
+      </article>
+
+      <article class="card">
+        <h2>4. Onde os dados ficam armazenados</h2>
+        <p>Na versão atual, os dados ficam armazenados localmente no navegador do usuário, usando a permissão <code>storage</code> da plataforma de extensões do Chrome.</p>
+        <p>Isso significa que a base usada pela extensão serve para funcionamento local no dispositivo em que a extensão estiver instalada, dentro dos limites do armazenamento local da extensão.</p>
+      </article>
+
+      <article class="card">
+        <h2>5. Compartilhamento de dados</h2>
+        <p>A AGÊNCIA JVV não vende, aluga ou transfere os dados cadastrados na extensão para terceiros fora dos casos exigidos por lei.</p>
+        <p>Na versão atual, a extensão não possui integração com servidor próprio, não possui painel online vinculado à extensão e não envia automaticamente os dados do usuário para base externa.</p>
+      </article>
+
+      <article class="card">
+        <h2>6. Permissões usadas pela extensão</h2>
+        <h3>Permissão <code>storage</code></h3>
+        <p>Usada para armazenar localmente os imóveis cadastrados, os conjuntos comparáveis e as informações necessárias para o funcionamento da base dentro da extensão.</p>
+
+        <h3>Permissão <code>sidePanel</code></h3>
+        <p>Usada para abrir a interface principal da extensão no painel lateral do Chrome, que é onde o usuário visualiza, cadastra, edita e consulta seus imóveis e comparáveis.</p>
+
+        <p>A extensão não solicita permissões excessivas como acesso ao histórico completo de navegação, cookies, identidade, downloads, abas, geolocalização ou leitura de páginas por meio de permissões amplas de host, na versão atual.</p>
+      </article>
+
+      <article class="card">
+        <h2>7. Código remoto</h2>
+        <p>Na versão atual, o Radar de Imóveis não usa código remoto para executar funcionalidades da extensão. O código necessário ao funcionamento da extensão está empacotado no próprio pacote publicado.</p>
+      </article>
+
+      <article class="card">
+        <h2>8. Retenção e exclusão</h2>
+        <p>Os dados permanecem armazenados localmente enquanto o usuário mantiver a extensão instalada e não os excluir manualmente do seu ambiente.</p>
+        <p>Se o usuário remover a extensão, limpar os dados locais da extensão ou substituir a base local, os registros podem deixar de estar disponíveis no dispositivo.</p>
+      </article>
+
+      <article class="card">
+        <h2>9. Segurança</h2>
+        <p>A extensão foi projetada para operar localmente no navegador, reduzindo a necessidade de transmissão externa de dados na versão atual.</p>
+        <p>Ainda assim, a segurança final também depende do ambiente do próprio usuário, incluindo o dispositivo, a conta do navegador e os hábitos de uso.</p>
+      </article>
+
+      <article class="card">
+        <h2>10. Público-alvo</h2>
+        <p>O Radar de Imóveis é uma ferramenta voltada a adultos e profissionais do mercado imobiliário. A extensão não foi projetada especificamente para crianças.</p>
+      </article>
+
+      <article class="card">
+        <h2>11. Mudanças futuras</h2>
+        <p>Se a extensão passar a ter novas funcionalidades que envolvam coleta, sincronização, transmissão, autenticação, integração com servidor, captura automática de conteúdo ou qualquer outro tratamento adicional de dados, esta política deverá ser atualizada antes ou no momento da mudança.</p>
+        <div class="note">Se você publicar uma nova versão com captura automática de dados de páginas, sincronização em nuvem ou backend próprio, precisa revisar esta política e também as divulgações da Chrome Web Store.</div>
+      </article>
+
+      <article class="card">
+        <h2>12. Contato</h2>
+        <p>Responsável pela extensão: <strong>AGÊNCIA JVV</strong></p>
+        <p>Site: <a href="https://joaovictorvieira.com.br/" target="_blank" rel="noopener noreferrer">joaovictorvieira.com.br</a></p>
+        <p class="mini">Se você for publicar esta política no seu site, o ideal é colocar esta página em uma URL pública permanente, por exemplo: <code>/politica-de-privacidade/radar-de-imoveis</code>.</p>
+      </article>
+    </section>
+
+    <footer>
+      Criado por AGÊNCIA JVV — Política de Privacidade da extensão Radar de Imóveis.
+    </footer>
+  </main>
+</body>
+</html>

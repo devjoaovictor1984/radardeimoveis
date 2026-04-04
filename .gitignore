@@ -1,0 +1,15 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.vscode/
+.idea/
+
+# Zip and temp artifacts
+*.zip
+*.tmp
+*.bak
+
+# Python cache if generated locally
+__pycache__/

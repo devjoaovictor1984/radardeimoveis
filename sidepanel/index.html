@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Radar de Imóveis</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="app-header">
+        <div>
+          <h1>Radar de Imóveis</h1>
+          <p class="subtitle">Cadastre anúncios manualmente, organize por conjunto comparável e visualize uma base mais útil para follow up e avaliação.</p>
+        </div>
+        <div class="header-actions">
+          <button id="toggle-form" class="primary-btn">+ Novo imóvel</button>
+          <button id="toggle-tutorial" class="ghost-btn" type="button">Como funciona</button>
+        </div>
+      </header>
+
+      <section class="panel tutorial-panel hidden" id="tutorial-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Como funciona</h2>
+            <p class="section-note">Tutorial rápido, item por item, para usar a extensão sem contaminar a base comparável.</p>
+          </div>
+          <button class="ghost-btn" id="close-tutorial" type="button">Fechar tutorial</button>
+        </div>
+
+        <div class="tutorial-grid">
+          <article class="tutorial-step">
+            <span class="tutorial-step__number">1</span>
+            <div>
+              <h3>Cadastre o imóvel</h3>
+              <p>Preencha título, link, preço e data. O link ajuda a bloquear duplicidade óbvia da mesma oferta. Sem link limpo, sua base começa a inflar errada.</p>
+            </div>
+          </article>
+
+          <article class="tutorial-step">
+            <span class="tutorial-step__number">2</span>
+            <div>
+              <h3>Defina o conjunto comparável</h3>
+              <p>Selecione um conjunto já existente ou crie um novo. O conjunto não deve ser só o nome genérico do condomínio. Ele precisa representar comparáveis reais dentro do mesmo padrão.</p>
+            </div>
+          </article>
+
+          <article class="tutorial-step">
+            <span class="tutorial-step__number">3</span>
+            <div>
+              <h3>Refine a leitura com tipologia</h3>
+              <p>Use campos como torre, metragem, quartos, final e padrão. Exemplo: <strong>Torre A · 68m² · 2Q · final 03</strong>. Isso evita misturar imóveis parecidos no endereço e diferentes no valor.</p>
+            </div>
+          </article>
+
+          <article class="tutorial-step">
+            <span class="tutorial-step__number">4</span>
+            <div>
+              <h3>Clique no nome do conjunto</h3>
+              <p>O nome do conjunto nos cards funciona como botão. Ao clicar, a extensão abre a análise daquele grupo e mostra os imóveis usados na comparação.</p>
+            </div>
+          </article>
+
+          <article class="tutorial-step">
+            <span class="tutorial-step__number">5</span>
+            <div>
+              <h3>Entenda os indicadores da análise</h3>
+              <p><strong>Mediana</strong>: valor central da amostra. <strong>P25</strong>: ponto abaixo do qual ficam os 25% mais baratos. <strong>P75</strong>: ponto abaixo do qual ficam 75% da amostra, marcando a parte alta da faixa. <strong>Mínimo</strong>: menor valor encontrado. <strong>Máximo</strong>: maior valor encontrado. <strong>Faixa</strong>: distância entre o menor e o maior valor do conjunto.</p>
+            </div>
+          </article>
+
+          <article class="tutorial-step">
+            <span class="tutorial-step__number">6</span>
+            <div>
+              <h3>Leia as cores da comparação</h3>
+              <p><strong class="tone-success-text">Verde</strong> indica imóvel abaixo da faixa do grupo. <strong class="tone-warning-text">Amarelo</strong> indica imóvel dentro da média/faixa esperada. <strong class="tone-danger-text">Vermelho</strong> indica imóvel acima da faixa. Quando a amostra é muito pequena, a leitura fica neutra e deve ser tratada com cautela.</p>
+            </div>
+          </article>
+
+          <article class="tutorial-step">
+            <span class="tutorial-step__number">7</span>
+            <div>
+              <h3>Não confie cegamente em amostra pequena</h3>
+              <p>1 imóvel serve para rastrear. 2 imóveis já dão um norte. 3 ou mais começam a formar uma leitura mais defensável. Estatística com base fraca é maquiagem, não análise.</p>
+            </div>
+          </article>
+
+          <article class="tutorial-step">
+            <span class="tutorial-step__number">8</span>
+            <div>
+              <h3>O erro que mais contamina a base</h3>
+              <p>Misturar no mesmo conjunto imóveis de metragens, torres, andares ou padrões muito diferentes. Isso gera mediana bonita na tela, mas inútil para decisão real.</p>
+            </div>
+          </article>
+        </div>
+</section>
+
+      <section class="stats-grid" id="stats-grid">
+        <article class="stat-card">
+          <span>Total</span>
+          <strong id="stat-total">0</strong>
+        </article>
+        <article class="stat-card">
+          <span>Ativos</span>
+          <strong id="stat-active">0</strong>
+        </article>
+        <article class="stat-card">
+          <span>Conjuntos</span>
+          <strong id="stat-groups">0</strong>
+        </article>
+        <article class="stat-card">
+          <span>Mediana geral</span>
+          <strong id="stat-median">R$ 0,00</strong>
+        </article>
+      </section>
+
+      <section class="panel form-panel hidden" id="form-panel">
+        <div class="panel-header">
+          <h2 id="form-title">Novo imóvel manual</h2>
+          <button class="ghost-btn hidden" id="cancel-edit" type="button">Cancelar edição</button>
+        </div>
+
+        <form id="property-form" class="property-form">
+          <input type="hidden" id="property-id" />
+
+          <div class="field-grid field-grid--two">
+            <label>
+              <span>Título*</span>
+              <input type="text" id="title" maxlength="140" required />
+            </label>
+            <label>
+              <span>Portal</span>
+              <select id="portal">
+                <option value="manual">Manual</option>
+                <option value="olx">OLX</option>
+                <option value="vivareal">Viva Real</option>
+                <option value="chavesnamao">Chaves na Mão</option>
+                <option value="zapimoveis">ZAP Imóveis</option>
+                <option value="outro">Outro</option>
+              </select>
+            </label>
+          </div>
+
+          <label>
+            <span>Link do anúncio*</span>
+            <input type="url" id="url" placeholder="https://..." required />
+          </label>
+
+          <div class="field-grid field-grid--three">
+            <label>
+              <span>Preço*</span>
+              <input type="number" id="price" min="0" step="0.01" placeholder="350000" required />
+            </label>
+            <label>
+              <span>Data de registro*</span>
+              <input type="date" id="record-date" required />
+            </label>
+            <label>
+              <span>Status</span>
+              <select id="status">
+                <option value="active">Ativo</option>
+                <option value="price_changed">Preço alterado</option>
+                <option value="removed">Removido</option>
+                <option value="sold">Vendido</option>
+                <option value="excluded">Excluído</option>
+                <option value="paused">Pausado</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="field-grid field-grid--three group-grid">
+            <label class="group-select-wrap">
+              <span>Conjunto comparável</span>
+              <select id="group-select">
+                <option value="">Selecionar conjunto comparável</option>
+              </select>
+              <small class="field-help">Selecione um conjunto já cadastrado ou escolha criar um novo.</small>
+            </label>
+            <label id="group-new-wrap" class="hidden">
+              <span>Novo conjunto</span>
+              <input type="text" id="group-key" maxlength="120" placeholder="Ex.: Cond. Parque Cuiabá · 2Q" />
+              <small class="field-help">O novo conjunto será salvo no catálogo e vai aparecer no dropdown dos próximos cadastros e edições.</small>
+            </label>
+            <label>
+              <span>Tipologia / arquitetura</span>
+              <input type="text" id="typology" maxlength="120" placeholder="Ex.: Torre A · 68m² · planta final 03" />
+            </label>
+          </div>
+
+          <div class="field-grid field-grid--two">
+            <label>
+              <span>Cidade / Bairro</span>
+              <input type="text" id="location" maxlength="120" placeholder="Cuiabá · Jardim das Américas" />
+            </label>
+            <label>
+              <span>Observação curta</span>
+              <input type="text" id="tagline" maxlength="120" placeholder="Bom para comparação" />
+            </label>
+          </div>
+
+          <label>
+            <span>Observações</span>
+            <textarea id="notes" rows="4" placeholder="Anote o motivo do monitoramento, risco de preço, padrão da torre, andar, etc."></textarea>
+          </label>
+
+          <div class="form-actions">
+            <button type="submit" class="primary-btn" id="save-property">Salvar imóvel</button>
+            <button type="button" class="ghost-btn" id="reset-form">Limpar</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel tools-panel">
+        <div class="toolbar">
+          <label class="search-box">
+            <input type="search" id="search" placeholder="Buscar por título, grupo, portal, tipologia ou localização" />
+          </label>
+          <div class="toolbar-actions">
+            <select id="filter-status">
+              <option value="all">Todos os status</option>
+              <option value="active">Ativo</option>
+              <option value="price_changed">Preço alterado</option>
+              <option value="removed">Removido</option>
+              <option value="sold">Vendido</option>
+              <option value="excluded">Excluído</option>
+              <option value="paused">Pausado</option>
+            </select>
+            <select id="filter-portal">
+              <option value="all">Todos os portais</option>
+              <option value="manual">Manual</option>
+              <option value="olx">OLX</option>
+              <option value="vivareal">Viva Real</option>
+              <option value="chavesnamao">Chaves na Mão</option>
+              <option value="zapimoveis">ZAP Imóveis</option>
+              <option value="outro">Outro</option>
+            </select>
+            <select id="page-size">
+              <option value="6">6 por página</option>
+              <option value="8" selected>8 por página</option>
+              <option value="12">12 por página</option>
+            </select>
+          </div>
+        </div>
+
+        
+      </section>
+
+      <section class="panel insights-panel" id="insights-panel">
+        <div class="panel-header">
+          <h2>Conjuntos comparáveis</h2>
+          <span class="section-note">Os grupos salvos aparecem mesmo com 1 imóvel. Clique no conjunto para abrir a análise local.</span>
+        </div>
+        <div id="group-list" class="group-list"></div>
+        <article id="group-detail" class="group-detail panel hidden">
+          <div class="group-detail__header">
+            <div>
+              <h3 id="group-detail-title">Selecione um conjunto</h3>
+              <p id="group-detail-meta" class="group-detail__meta"></p>
+            </div>
+            <span id="group-detail-count" class="group-card__count">0 itens</span>
+          </div>
+
+          <div class="group-detail__stats">
+            <div><span>Mediana</span><strong id="group-detail-median"></strong></div>
+            <div><span>P25</span><strong id="group-detail-p25"></strong></div>
+            <div><span>P75</span><strong id="group-detail-p75"></strong></div>
+            <div><span>Mínimo</span><strong id="group-detail-min"></strong></div>
+            <div><span>Máximo</span><strong id="group-detail-max"></strong></div>
+            <div><span>Faixa</span><strong id="group-detail-spread"></strong></div>
+          </div>
+
+          <p id="group-detail-note" class="group-detail__note"></p>
+          <div id="group-detail-items" class="group-detail__items"></div>
+        </article>
+      </section>
+
+      <section id="empty-state" class="empty-state panel">
+        <h2>Nenhum imóvel salvo</h2>
+        <p>Cadastre manualmente o primeiro link para começar sua base de comparação.</p>
+      </section>
+
+      <section class="results-header" id="results-header">
+        <div>
+          <h2>Imóveis monitorados</h2>
+          <p id="results-summary">0 resultados</p>
+        </div>
+        <div class="pagination pagination--top">
+          <button id="prev-page-top" class="ghost-btn">Anterior</button>
+          <span id="page-info-top" class="page-info">Página 1 de 1</span>
+          <button id="next-page-top" class="ghost-btn">Próxima</button>
+        </div>
+      </section>
+
+      <section id="list" class="list"></section>
+
+      <section class="pagination pagination--bottom" id="pagination-bottom">
+        <button id="prev-page-bottom" class="ghost-btn">Anterior</button>
+        <span id="page-info-bottom" class="page-info">Página 1 de 1</span>
+        <button id="next-page-bottom" class="ghost-btn">Próxima</button>
+      </section>
+
+      <footer class="app-footer panel">
+        <a class="footer-brand" href="https://joaovictorvieira.com.br" target="_blank" rel="noopener noreferrer">
+          <img src="../assets/logo-jvv-footer.png" alt="Logo AGÊNCIA JVV" class="footer-logo" />
+          <span>Criado pela: <strong>AGÊNCIA JVV</strong></span>
+        </a>
+      </footer>
+    </div>
+
+    <template id="group-card-template">
+      <article class="group-card panel">
+        <div class="group-card__top">
+          <div>
+            <h3 class="group-card__title"></h3>
+            <p class="group-card__sub"></p>
+          </div>
+          <span class="group-card__count"></span>
+        </div>
+        <div class="group-card__stats">
+          <div><span>Mediana</span><strong class="group-median"></strong></div>
+          <div><span>P25</span><strong class="group-p25"></strong></div>
+          <div><span>P75</span><strong class="group-p75"></strong></div>
+        </div>
+      </article>
+    </template>
+
+    <template id="property-card-template">
+      <article class="property-card panel">
+        <div class="property-card__summary">
+          <div class="property-card__main">
+            <div class="property-topline">
+              <span class="portal-badge"></span>
+              <button class="group-badge hidden" type="button"></button>
+              <span class="status-badge"></span>
+            </div>
+            <h3 class="property-title"></h3>
+            <p class="property-tagline"></p>
+          </div>
+          <div class="property-card__numbers">
+            <strong class="property-price"></strong>
+            <span class="property-date"></span>
+          </div>
+          <div class="property-card__quick-actions">
+            <a class="link-btn open-link" target="_blank" rel="noopener noreferrer">Link</a>
+            <button class="ghost-btn quick-edit-btn" type="button">Editar</button>
+            <button class="ghost-btn expand-btn" type="button">Abrir</button>
+          </div>
+        </div>
+
+        <div class="property-card__details hidden">
+          <div class="detail-grid">
+            <div>
+              <span class="meta-label">Local</span>
+              <strong class="property-location"></strong>
+            </div>
+            <div>
+              <span class="meta-label">Última edição</span>
+              <strong class="property-updated"></strong>
+            </div>
+            <div>
+              <span class="meta-label">Conjunto comparável</span>
+              <strong class="property-group"></strong>
+            </div>
+            <div>
+              <span class="meta-label">Tipologia</span>
+              <strong class="property-typology"></strong>
+            </div>
+          </div>
+
+          <section class="comparable-box hidden">
+            <div class="comparable-box__header">
+              <h4>Comparativo</h4>
+              <span class="estimation-chip"></span>
+            </div>
+            <div class="comparable-grid">
+              <div><span>Mediana</span><strong class="comp-median"></strong></div>
+              <div><span>P25</span><strong class="comp-p25"></strong></div>
+              <div><span>P75</span><strong class="comp-p75"></strong></div>
+              <div><span>Variação vs mediana</span><strong class="comp-delta"></strong></div>
+            </div>
+            <p class="comparable-note"></p>
+          </section>
+
+          <p class="property-notes"></p>
+
+          <details class="history-box">
+            <summary>Histórico</summary>
+            <div class="history-content"></div>
+          </details>
+
+          <div class="card-actions">
+            <button class="ghost-btn edit-btn">Editar</button>
+            <button class="ghost-btn duplicate-btn">Duplicar</button>
+            <button class="danger-btn delete-btn">Excluir</button>
+          </div>
+
+          <div class="status-actions">
+            <button data-status="active" class="status-chip">Ativo</button>
+            <button data-status="price_changed" class="status-chip">Preço alterado</button>
+            <button data-status="removed" class="status-chip">Removido</button>
+            <button data-status="sold" class="status-chip">Vendido</button>
+          </div>
+        </div>
+      </article>
+    </template>
+
+    <script src="app.js" type="module"></script>
+  </body>
+</html>

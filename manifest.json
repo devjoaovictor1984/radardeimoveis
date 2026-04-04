@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Radar de Imóveis",
+  "description": "Organize anúncios imobiliários, agrupe comparáveis e acompanhe a faixa de preço em um side panel limpo.",
+  "version": "1.0.6",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "storage",
+    "sidePanel"
+  ],
+  "action": {
+    "default_title": "Abrir Radar de Imóveis",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png"
+    }
+  },
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "sidepanel/index.html"
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "homepage_url": "https://joaovictorvieira.com.br/"
+}

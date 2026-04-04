@@ -1,0 +1,29 @@
+ÚNICO PROPÓSITO
+Radar de Imóveis é uma extensão para corretores de imóveis que permite cadastrar anúncios manualmente, organizar imóveis por conjunto comparável e visualizar estatísticas da base cadastrada pelo próprio usuário, como mediana, P25, P75, mínimo, máximo e faixa de preço, em um side panel do Chrome.
+
+JUSTIFICATIVA DA PERMISSÃO: STORAGE
+A permissão storage é usada para salvar localmente no navegador os imóveis cadastrados pelo usuário, incluindo campos como título, link, preço, data, status, conjunto comparável, tipologia, cidade ou bairro e observações, além do catálogo de conjuntos e do estado interno necessário para o funcionamento da extensão.
+
+JUSTIFICATIVA DA PERMISSÃO: SIDEPANEL
+A permissão sidePanel é usada para abrir a interface principal da extensão no painel lateral do Chrome. É nesse painel que o usuário cadastra, edita, organiza e consulta os imóveis e as análises por conjunto comparável.
+
+CÓDIGO REMOTO
+Não, não estou usando código remoto.
+
+JUSTIFICATIVA SOBRE CÓDIGO REMOTO
+A extensão não carrega nem executa JavaScript ou Wasm remoto. O código usado para o funcionamento da extensão está empacotado no próprio pacote publicado.
+
+DADOS COLETADOS AGORA
+Na versão atual, deixe desmarcadas as categorias de identificação pessoal, saúde, finanças, autenticação, comunicações pessoais, local, histórico da Web, atividade do usuário e conteúdo do site, porque a extensão não coleta automaticamente essas informações. Ela apenas armazena localmente os dados digitados manualmente pelo usuário para organizar sua própria base de imóveis.
+
+DECLARAÇÕES
+Pode marcar as três declarações se a publicação continuar fiel ao comportamento atual da extensão:
+1. Não vendo nem transfiro dados do usuário a terceiros fora dos casos de uso aprovados.
+2. Não uso nem transfiro dados do usuário para fins não relacionados ao único objetivo do item.
+3. Não uso nem transfiro dados do usuário para determinar credibilidade ou para fins de empréstimo.
+
+URL DA POLÍTICA DE PRIVACIDADE
+https://devjoaovictor1984.github.io/radardeimoveis/privacy-policy.html
+
+OBSERVAÇÃO IMPORTANTE
+Esse URL precisa existir publicamente antes do envio final para a Chrome Web Store. O projeto já foi refatorado para GitHub Pages com `index.html` e `privacy-policy.html` na raiz.
