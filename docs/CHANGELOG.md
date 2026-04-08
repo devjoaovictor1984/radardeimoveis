@@ -1,3 +1,9 @@
+## 2026-04-07 — v1.0.9
+- adicionado capturador da listagem do ZAP Imóveis
+- incluído botão `Salvar no Radar` nos cards do ZAP
+- captura padronizada com link, título, preço, localização e detalhes disponíveis no card
+- mantido o mesmo fluxo do side panel já usado por OLX, Viva Real e Chaves na Mão
+
 # Changelog — Radar de Imóveis
 
 ## 1.0.6
@@ -104,3 +110,14 @@
 ### Risco ainda aberto
 - Ainda não existe gestão dedicada do catálogo de conjuntos.
 - A leitura estatística continua por preço total, não por preço/m².
+
+## 2026-04-06 · v1.0.7
+- Adicionado capturador na listagem do Viva Real (`content/vivareal.js`).
+- Botão `Salvar no Radar` agora aparece nos cards do Viva Real e envia o imóvel para revisão no side panel.
+- Captura inicial inclui link, título, preço, localização, rua, tipologia e sugestão de conjunto quando houver padrão reconhecível no texto.
+
+## 2026-04-07 · v1.0.8
+- Adicionado capturador na listagem do Chaves na Mão (`content/chavesnamao.js`).
+- Botão `Salvar no Radar` agora aparece nos cards do Chaves na Mão e envia o imóvel para revisão no side panel.
+- Captura inicial inclui link, título, preço, localização, área, quartos, banheiros, vagas e informação de condomínio quando ela estiver visível no card.
+

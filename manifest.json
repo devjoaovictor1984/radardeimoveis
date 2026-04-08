@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Radar de Imóveis",
   "description": "Organize anúncios imobiliários, agrupe comparáveis e acompanhe a faixa de preço em um side panel limpo.",
-  "version": "1.0.6",
+  "version": "1.0.9",
   "minimum_chrome_version": "116",
   "permissions": [
     "storage",
@@ -29,5 +29,43 @@
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
   },
-  "homepage_url": "https://joaovictorvieira.com.br/"
+  "homepage_url": "https://devjoaovictor1984.github.io/radardeimoveis/",
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.olx.com.br/*"
+      ],
+      "js": [
+        "content/olx.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.vivareal.com.br/*"
+      ],
+      "js": [
+        "content/vivareal.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.chavesnamao.com.br/*"
+      ],
+      "js": [
+        "content/chavesnamao.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.zapimoveis.com.br/*"
+      ],
+      "js": [
+        "content/zapimoveis.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
 }

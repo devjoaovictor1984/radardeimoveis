@@ -1,6 +1,9 @@
 const STORAGE_KEY = 'properties';
 const GROUP_STORAGE_KEY = 'propertyGroups';
 const GROUP_NEW_VALUE = '__new__';
+const PENDING_CAPTURE_KEY = 'pendingCapture';
+const CAPTURE_DRAFT_KEY = 'captureDraft';
+const DEFAULT_PAGE_SIZE = 20;
 
 const STATUS_LABELS = {
   active: 'Ativo',
@@ -24,13 +27,8 @@ const ACTIVE_FOR_ANALYSIS = new Set(['active', 'price_changed', 'sold']);
 
 const state = {
   items: [],
-  filters: {
-    search: '',
-    status: 'all',
-    portal: 'all'
-  },
   page: 1,
-  pageSize: 8,
+  pageSize: DEFAULT_PAGE_SIZE,
   editingId: null,
   groupCatalog: [],
   selectedGroupKey: ''
@@ -65,10 +63,6 @@ const els = {
   cancelEdit: document.querySelector('#cancel-edit'),
   resetForm: document.querySelector('#reset-form'),
   saveBtn: document.querySelector('#save-property'),
-  search: document.querySelector('#search'),
-  filterStatus: document.querySelector('#filter-status'),
-  filterPortal: document.querySelector('#filter-portal'),
-  pageSize: document.querySelector('#page-size'),
   exportBtn: document.querySelector('#export-json'),
   importInput: document.querySelector('#import-json'),
   clearAllBtn: document.querySelector('#clear-all'),
@@ -113,6 +107,8 @@ async function init() {
   await loadItems();
   fillToday();
   populateGroupOptions();
+  bindCaptureListeners();
+  await hydratePendingCapture();
   render();
 }
 
@@ -130,30 +126,6 @@ function bindEvents() {
 
   els.fields.groupSelect.addEventListener('change', () => {
     syncGroupFieldBySelection();
-  });
-
-  els.search.addEventListener('input', (event) => {
-    state.filters.search = event.target.value.trim().toLowerCase();
-    resetPagination();
-    render();
-  });
-
-  els.filterStatus.addEventListener('change', (event) => {
-    state.filters.status = event.target.value;
-    resetPagination();
-    render();
-  });
-
-  els.filterPortal.addEventListener('change', (event) => {
-    state.filters.portal = event.target.value;
-    resetPagination();
-    render();
-  });
-
-  els.pageSize.addEventListener('change', (event) => {
-    state.pageSize = Number(event.target.value) || 8;
-    resetPagination();
-    render();
   });
 
   for (const button of [els.prevPageTop, els.prevPageBottom]) {
@@ -356,6 +328,7 @@ async function saveFromForm() {
 
   ensureGroupCatalogValue(formData.groupKey);
   await persistItems();
+  await chrome.storage.local.remove([PENDING_CAPTURE_KEY, CAPTURE_DRAFT_KEY]);
   populateGroupOptions();
   closeAndResetForm();
   resetPagination();
@@ -383,7 +356,9 @@ function readForm() {
     location: els.fields.location.value.trim(),
     tagline: els.fields.tagline.value.trim(),
     notes: els.fields.notes.value.trim(),
-    isManual: true
+    isManual: state.editingId
+      ? (state.items.find((item) => item.id === state.editingId)?.isManual ?? true)
+      : true
   };
 }
 
@@ -406,27 +381,7 @@ function renderStats(filtered, groups) {
 }
 
 function getFilteredItems() {
-  return [...state.items]
-    .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
-    .filter((item) => {
-      const matchesSearch = !state.filters.search || [
-        item.title,
-        item.portal,
-        item.location,
-        item.tagline,
-        item.notes,
-        item.groupKey,
-        item.typology
-      ]
-        .join(' ')
-        .toLowerCase()
-        .includes(state.filters.search);
-
-      const matchesStatus = state.filters.status === 'all' || item.status === state.filters.status;
-      const matchesPortal = state.filters.portal === 'all' || item.portal === state.filters.portal;
-
-      return matchesSearch && matchesStatus && matchesPortal;
-    });
+  return [...state.items].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
 }
 
 function buildGroupMetrics(items) {
@@ -605,8 +560,8 @@ function renderList(items, groups) {
 
   if (!hasFiltered) {
     els.emptyState.classList.remove('hidden');
-    els.emptyState.querySelector('h2').textContent = 'Nenhum resultado com esse filtro';
-    els.emptyState.querySelector('p').textContent = 'Ajuste a busca ou os filtros para exibir os imóveis salvos.';
+    els.emptyState.querySelector('h2').textContent = 'Nenhum imóvel salvo';
+    els.emptyState.querySelector('p').textContent = 'Cadastre ou capture imóveis para exibir a base local monitorada.';
     updatePaginationInfo(1, 1, false);
     return;
   }
@@ -911,6 +866,119 @@ async function clearAll() {
   await persistItems();
   resetPagination();
   render();
+}
+
+
+function bindCaptureListeners() {
+  if (chrome?.storage?.onChanged) {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName !== 'local') return;
+      if (changes[PENDING_CAPTURE_KEY]?.newValue) {
+        openDraftInForm(changes[PENDING_CAPTURE_KEY].newValue);
+      } else if (changes[CAPTURE_DRAFT_KEY]?.newValue) {
+        openDraftInForm(changes[CAPTURE_DRAFT_KEY].newValue);
+      }
+    });
+  }
+}
+
+async function hydratePendingCapture() {
+  const result = await chrome.storage.local.get([PENDING_CAPTURE_KEY, CAPTURE_DRAFT_KEY]);
+  const draft = result[PENDING_CAPTURE_KEY] || result[CAPTURE_DRAFT_KEY] || null;
+  if (draft) {
+    openDraftInForm(draft);
+  }
+}
+
+function openDraftInForm(rawDraft) {
+  const draft = normalizeIncomingDraft(rawDraft);
+  if (!draft.title && !draft.url) return;
+
+  const existing = state.items.find((item) => sameComparableUrl(item.url, draft.url));
+  const merged = existing ? { ...existing, ...draft } : draft;
+  const suggestedGroup = merged.groupKey || inferGroupFromDraft(merged);
+
+  state.editingId = existing?.id || null;
+  els.fields.id.value = existing?.id || '';
+  els.fields.title.value = merged.title || '';
+  els.fields.portal.value = merged.portal || 'manual';
+  els.fields.url.value = merged.url || '';
+  els.fields.price.value = Number(merged.priceCurrent ?? merged.price ?? 0) || '';
+  els.fields.recordDate.value = merged.recordDate || todayISO();
+  els.fields.status.value = merged.status || 'active';
+  populateGroupOptions(suggestedGroup || existing?.groupKey || '');
+  els.fields.typology.value = merged.typology || '';
+  els.fields.location.value = merged.location || '';
+  els.fields.tagline.value = merged.tagline || '';
+  els.fields.notes.value = merged.notes || '';
+  els.formTitle.textContent = existing ? 'Revisar imóvel capturado' : 'Novo imóvel capturado';
+  els.saveBtn.textContent = existing ? 'Salvar alterações' : 'Salvar imóvel';
+  els.cancelEdit.classList.toggle('hidden', !existing);
+  toggleFormPanel(true);
+}
+
+function normalizeIncomingDraft(rawDraft) {
+  return normalizeItem({
+    ...rawDraft,
+    price: Number(rawDraft?.priceCurrent ?? rawDraft?.price ?? 0),
+    priceCurrent: Number(rawDraft?.priceCurrent ?? rawDraft?.price ?? 0),
+    recordDate: rawDraft?.recordDate || todayISO(),
+    status: rawDraft?.status || 'active',
+    isManual: false
+  });
+}
+
+function inferGroupFromDraft(item) {
+  const existing = sanitizeGroupLabel(item.groupKey || item.group || '');
+  if (existing) return existing;
+
+  const title = sanitizeGroupLabel(item.title || '');
+  const location = sanitizeGroupLabel(item.location || '');
+  if (!title) return '';
+
+  const directPatterns = [
+    /(condom[ií]nio|cond\.?|residencial|edif[ií]cio|ed\.?|villagio|village|reserva|parque)\s+([a-z0-9áàâãéêíóôõúç'’\-]+(?:\s+[a-z0-9áàâãéêíóôõúç'’\-]+){0,5})/i,
+    /(?:apartamento|apto|casa|sobrado|cobertura|terreno|im[oó]vel|sala|flat|kitnet)\s+(?:no|na|em)\s+([a-z0-9áàâãéêíóôõúç'’\-]+(?:\s+[a-z0-9áàâãéêíóôõúç'’\-]+){0,5})/i
+  ];
+
+  for (const pattern of directPatterns) {
+    const match = title.match(pattern);
+    if (!match) continue;
+    const raw = sanitizeGroupLabel(match[2] || match[1] || '');
+    const candidate = formatGroupCandidate(raw, title);
+    if (candidate) return candidate;
+  }
+
+  const separators = [' - ', ' | ', ' · ', ' – ', ' — ', ', '];
+  for (const sep of separators) {
+    const head = title.split(sep)[0];
+    const candidate = sanitizeGroupLabel(head);
+    if (candidate && candidate.length >= 6 && !isGenericGroupCandidate(candidate, location)) {
+      return candidate;
+    }
+  }
+
+  return '';
+}
+
+function formatGroupCandidate(rawValue, title = '') {
+  const value = sanitizeGroupLabel(rawValue)
+    .replace(/^(condom[ií]nio|cond\.?|residencial|edif[ií]cio|ed\.?|apartamento|apto|casa|sobrado|im[oó]vel|terreno|sala|flat|kitnet)\s+/i, '')
+    .replace(/(completo|mobiliado|pronto|novo|reformado|andar\s+alto|andar\s+baixo|sol\s+da\s+manha|sol\s+da\s+tarde)/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!value || value.length < 4) return '';
+  if (isGenericGroupCandidate(value, title)) return '';
+  return value.replace(/\w/g, (char) => char.toUpperCase());
+}
+
+function isGenericGroupCandidate(value, context = '') {
+  const pure = String(value || '').toLowerCase().trim();
+  if (!pure) return true;
+  if (['cuiaba', 'cuiabá', 'mt', 'mato grosso', 'apartamento', 'apto', 'casa', 'sobrado', 'terreno', 'imovel', 'imóvel'].includes(pure)) return true;
+  if (/centro|bairro|regiao|região|quadra|rua|avenida|av\.?|jardim/i.test(pure)) return true;
+  return false;
 }
 
 function populateGroupOptions(selectedValue = '') {

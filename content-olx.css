@@ -1,0 +1,24 @@
+.radar-imoveis-capture-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 138, 29, 0.35);
+  background: linear-gradient(135deg, rgba(255, 138, 29, 0.95), rgba(255, 107, 0, 0.95));
+  color: #1f1306;
+  font-weight: 800;
+  font-size: 12px;
+  min-height: 34px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(255, 107, 0, 0.18);
+  margin-top: 8px;
+  width: 100%;
+}
+
+.radar-imoveis-capture-btn:hover {
+  filter: brightness(1.04);
+}
+
+.radar-imoveis-capture-btn:disabled {
+  opacity: 0.8;
+  cursor: wait;
+}
