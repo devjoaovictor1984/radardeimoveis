@@ -1,9 +1,20 @@
+import { signInWithGoogle, signOut as firebaseSignOut, fetchUserPlan, fetchUserRole, ensureUserDocument, adminListUsers, adminUpdateUserPlan, refreshIdToken, claimPlan, createSubscriptionCheckout } from '../firebase/api.js';
+import { PLAN_LIMITS, MERCADO_PAGO_FALLBACK_URL } from '../firebase/config.js';
+import { normalizeProperty, matchesFilters, hasActiveFilters, EMPTY_FILTERS, PROPERTY_TYPE_LABELS } from '../shared/property.js';
+import { createSelectionPanel } from './selection-panel.js';
+
 const STORAGE_KEY = 'properties';
 const GROUP_STORAGE_KEY = 'propertyGroups';
 const GROUP_NEW_VALUE = '__new__';
 const PENDING_CAPTURE_KEY = 'pendingCapture';
 const CAPTURE_DRAFT_KEY = 'captureDraft';
 const DEFAULT_PAGE_SIZE = 20;
+const AUTH_SESSION_KEY = 'userSession';
+
+// Mercado Pago — link estático do plano, usado só como fallback.
+// O caminho normal é o backend gerar um checkout com o uid embutido
+// (ver createSubscriptionCheckout), o que torna a liberação automática.
+const MERCADO_PAGO_URL = MERCADO_PAGO_FALLBACK_URL;
 
 const STATUS_LABELS = {
   active: 'Ativo',
@@ -20,10 +31,27 @@ const PORTAL_LABELS = {
   vivareal: 'Viva Real',
   chavesnamao: 'Chaves na Mão',
   zapimoveis: 'ZAP Imóveis',
+  imovelweb: 'ImovelWeb',
   outro: 'Outro'
 };
 
 const ACTIVE_FOR_ANALYSIS = new Set(['active', 'price_changed', 'sold']);
+
+// Filtros de captação: campo do estado → id do input no painel.
+// Fica no topo: bindFilterEvents roda dentro do init(), antes do fim do módulo.
+const FILTER_INPUTS = {
+  priceMin: 'flt-price-min',
+  priceMax: 'flt-price-max',
+  areaMin: 'flt-area-min',
+  areaMax: 'flt-area-max',
+  bedroomsMin: 'flt-bedrooms',
+  parkingMin: 'flt-parking',
+  propertyType: 'flt-type',
+  portal: 'flt-portal',
+  place: 'flt-place',
+};
+
+const TEXT_FILTERS = new Set(['propertyType', 'portal', 'place']);
 
 const state = {
   items: [],
@@ -31,29 +59,58 @@ const state = {
   pageSize: DEFAULT_PAGE_SIZE,
   editingId: null,
   groupCatalog: [],
-  selectedGroupKey: ''
+  listFilterGroupKey: null,
+  searchQuery: '',
+  statusFilter: null,       // null = todos; string = status específico
+  sortOrder: 'price-desc',  // 'price-desc'|'price-asc'|'date-desc'|'date-asc'|'days-desc'|'sqm-asc'
+  bulkMode: false,
+  bulkSelection: new Set(),
+  dupIndex: new Map(),       // itemId -> { clusterId, size } (deduplicação)
+  filters: { ...EMPTY_FILTERS }, // filtros avançados de captação
+};
+
+// Estado de autenticação (em memória + persiste em chrome.storage via AUTH_SESSION_KEY)
+const authState = {
+  uid: null,
+  email: null,
+  displayName: null,
+  idToken: null,
+  refreshToken: null,
+  plan: 'free',      // 'free' | 'premium'
+  planStatus: '',    // status da assinatura no Mercado Pago
+  role: '',          // '' | 'admin'
+  loaded: false,
+  firestoreOk: undefined,
+  firestoreError: null,
+};
+
+const BRANDING_KEY = 'brandingConfig';
+
+// Estado do painel admin
+const adminState = {
+  allUsers: [],      // lista completa carregada do Firestore
+  filtered: [],      // após busca
+  page: 1,
+  pageSize: 20,
 };
 
 const els = {
+  verificationStatus: document.querySelector('#verification-status'),
+  vsTitle: document.querySelector('#vs-title'),
+  vsSubtitle: document.querySelector('#vs-subtitle'),
+  vsProgressFill: document.querySelector('#vs-progress-fill'),
+  vsCounters: document.querySelector('#vs-counters'),
+  vsCancel: document.querySelector('#vs-cancel'),
   formPanel: document.querySelector('#form-panel'),
   formTitle: document.querySelector('#form-title'),
   form: document.querySelector('#property-form'),
   list: document.querySelector('#list'),
   emptyState: document.querySelector('#empty-state'),
   insightsPanel: document.querySelector('#insights-panel'),
+  exportPanel: document.querySelector('#export-panel'),
+  exportGroupList: document.querySelector('#export-group-list'),
+  exportUngrouped: document.querySelector('#export-ungrouped'),
   groupList: document.querySelector('#group-list'),
-  groupDetail: document.querySelector('#group-detail'),
-  groupDetailTitle: document.querySelector('#group-detail-title'),
-  groupDetailMeta: document.querySelector('#group-detail-meta'),
-  groupDetailCount: document.querySelector('#group-detail-count'),
-  groupDetailMedian: document.querySelector('#group-detail-median'),
-  groupDetailP25: document.querySelector('#group-detail-p25'),
-  groupDetailP75: document.querySelector('#group-detail-p75'),
-  groupDetailMin: document.querySelector('#group-detail-min'),
-  groupDetailMax: document.querySelector('#group-detail-max'),
-  groupDetailSpread: document.querySelector('#group-detail-spread'),
-  groupDetailNote: document.querySelector('#group-detail-note'),
-  groupDetailItems: document.querySelector('#group-detail-items'),
   propertyTemplate: document.querySelector('#property-card-template'),
   groupTemplate: document.querySelector('#group-card-template'),
   tutorialPanel: document.querySelector('#tutorial-panel'),
@@ -93,9 +150,30 @@ const els = {
     typology: document.querySelector('#typology'),
     location: document.querySelector('#location'),
     tagline: document.querySelector('#tagline'),
-    notes: document.querySelector('#notes')
+    notes: document.querySelector('#notes'),
+    area: document.querySelector('#area'),
+    condoName: document.querySelector('#condo-name'),
   }
 };
+
+// Seleção para cliente (captação). Criada antes do init: bindEvents já a referencia.
+const selectionPanel = createSelectionPanel({
+  getItems: () => state.items,
+  getFilteredItems: () => getFilteredItems(),
+  getBulkSelectionIds: () => [...state.bulkSelection],
+  getPlan: () => authState.plan || 'free',
+  onOpen: () => closeAllPanels(),
+  onUpgrade: () => openUpgradePage(),
+  saveCondoName: async (id, condoName) => {
+    const index = state.items.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    state.items[index] = normalizeItem({ ...state.items[index], condoName, updatedAt: new Date().toISOString() });
+    await persistItems();
+  },
+  showToast: (message, tone) => showToast(message, tone),
+  confirmDialog: (options) => confirmDialog(options),
+  formatCurrency: (value) => formatCurrency(value),
+});
 
 init().catch((error) => {
   console.error(error);
@@ -104,12 +182,23 @@ init().catch((error) => {
 
 async function init() {
   bindEvents();
+  bindAuthEvents();
+  bindSettingsEvents();
+  bindAdminEvents();
+  bindVerificationEvents();
+  bindFilterEvents();
+  await initAuth();           // carrega sessão antes de renderizar
   await loadItems();
+  await selectionPanel.init();
   fillToday();
   populateGroupOptions();
   bindCaptureListeners();
   await hydratePendingCapture();
   render();
+  updatePlanLimitBar();
+  // Restaura barra de progresso se havia verificação em andamento
+  const stored = await chrome.storage.local.get(['verificationJob']);
+  if (stored.verificationJob) renderVerificationStatus(stored.verificationJob);
 }
 
 function bindEvents() {
@@ -118,6 +207,19 @@ function bindEvents() {
   els.closeTutorial.addEventListener('click', () => closeTutorialPanel());
   els.cancelEdit.addEventListener('click', () => closeAndResetForm());
   els.resetForm.addEventListener('click', () => resetForm());
+
+  // Seleção para cliente
+  document.querySelector('#toggle-selection').addEventListener('click', () => selectionPanel.toggle());
+  document.getElementById('bulk-to-selection')?.addEventListener('click', () => selectionPanel.open([...state.bulkSelection]));
+  document.getElementById('filters-to-selection')?.addEventListener('click', () => selectionPanel.open(getFilteredItems().map((item) => item.id)));
+
+  // Export PDF
+  document.querySelector('#toggle-export').addEventListener('click', () => toggleExportPanel());
+  document.querySelector('#close-export').addEventListener('click', () => closeExportPanel());
+  document.querySelector('#generate-report').addEventListener('click', () => generateReport());
+  document.querySelector('#export-select-all').addEventListener('click', () => {
+    els.exportGroupList.querySelectorAll('input[type="checkbox"]').forEach((cb) => { cb.checked = true; });
+  });
 
   els.form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -145,7 +247,430 @@ function bindEvents() {
   if (els.exportBtn) els.exportBtn.addEventListener('click', exportJson);
   if (els.importInput) els.importInput.addEventListener('change', importJson);
   if (els.clearAllBtn) els.clearAllBtn.addEventListener('click', clearAll);
+
+  document.getElementById('export-csv')?.addEventListener('click', exportCsv);
+
+  // Sort order
+  const listSort = document.getElementById('list-sort');
+  if (listSort) {
+    listSort.addEventListener('change', () => {
+      state.sortOrder = listSort.value;
+      resetPagination();
+      render();
+    });
+  }
+
+  // Status filter chips
+  document.getElementById('status-filter-bar')?.addEventListener('click', (e) => {
+    const chip = e.target.closest('.status-filter-chip');
+    if (!chip) return;
+    state.statusFilter = chip.dataset.status || null;
+    resetPagination();
+    render();
+  });
+
+  // Bulk mode toggle
+  document.getElementById('bulk-toggle')?.addEventListener('click', () => {
+    state.bulkMode = !state.bulkMode;
+    state.bulkSelection.clear();
+    render();
+  });
+
+  // Bulk action bar
+  document.getElementById('bulk-delete')?.addEventListener('click', bulkDelete);
+  document.getElementById('bulk-csv')?.addEventListener('click', bulkExportCsv);
+  document.querySelectorAll('.bulk-status-btn').forEach((btn) => {
+    btn.addEventListener('click', () => bulkChangeStatus(btn.dataset.status));
+  });
+
+  // Chart modal close
+  document.getElementById('chart-modal-close')?.addEventListener('click', () => {
+    document.getElementById('chart-modal').classList.add('hidden');
+  });
+  document.getElementById('chart-modal')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) e.currentTarget.classList.add('hidden');
+  });
+
+  document.getElementById('toggle-settings')?.addEventListener('click', toggleSettingsPanel);
+  document.getElementById('toggle-admin')?.addEventListener('click', toggleAdminPanel);
+
+  // Busca na lista de imóveis
+  const listSearch = document.getElementById('list-search');
+  const listSearchClear = document.getElementById('list-search-clear');
+  if (listSearch) {
+    listSearch.addEventListener('input', () => {
+      state.searchQuery = listSearch.value;
+      listSearchClear?.classList.toggle('hidden', !state.searchQuery);
+      resetPagination();
+      render();
+    });
+  }
+  if (listSearchClear) {
+    listSearchClear.addEventListener('click', () => {
+      if (listSearch) listSearch.value = '';
+      state.searchQuery = '';
+      listSearchClear.classList.add('hidden');
+      resetPagination();
+      render();
+      listSearch?.focus();
+    });
+  }
 }
+
+// ══════════════════════════════════════════════════════════════
+//  BOT DE VERIFICAÇÃO
+// ══════════════════════════════════════════════════════════════
+
+function bindVerificationEvents() {
+  if (els.vsCancel) {
+    els.vsCancel.addEventListener('click', async () => {
+      els.vsCancel.disabled = true;
+      try {
+        await chrome.runtime.sendMessage({ type: 'RADAR_CANCEL_VERIFICATION' });
+      } catch { /* sw não respondeu */ }
+    });
+  }
+
+  // Escuta mudanças no storage para atualizar o progresso em tempo real
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local') return;
+    if (changes.verificationJob) {
+      const job = changes.verificationJob.newValue;
+      renderVerificationStatus(job);
+      // Recarrega itens quando a verificação termina para refletir preços atualizados
+      if (job && !job.running) {
+        loadItems().then(() => render());
+      }
+    }
+  });
+}
+
+function renderVerificationStatus(job) {
+  if (!els.verificationStatus) return;
+
+  if (!job) {
+    els.verificationStatus.classList.add('hidden');
+    return;
+  }
+
+  els.verificationStatus.classList.remove('hidden');
+
+  const pct = job.total > 0 ? Math.round((job.current / job.total) * 100) : 0;
+  if (els.vsProgressFill) els.vsProgressFill.style.width = `${pct}%`;
+
+  if (job.running) {
+    if (els.vsTitle) els.vsTitle.textContent = `Verificando ${job.groupTitle || 'conjunto'}…`;
+    if (els.vsSubtitle) els.vsSubtitle.textContent = `${job.current} de ${job.total} imóveis`;
+    if (els.vsCancel) els.vsCancel.disabled = false;
+  } else {
+    const cancelled = job.cancelled ? ' (cancelado)' : '';
+    if (els.vsTitle) els.vsTitle.textContent = `Verificação concluída${cancelled}`;
+    if (els.vsSubtitle) els.vsSubtitle.textContent = job.groupTitle || '';
+    if (els.vsCancel) els.vsCancel.disabled = true;
+  }
+
+  if (els.vsCounters) {
+    const parts = [];
+    if (job.updated)   parts.push(`<span class="vs-count vs-count--updated">↑↓ ${job.updated} atualizado${job.updated !== 1 ? 's' : ''}</span>`);
+    if (job.removed)   parts.push(`<span class="vs-count vs-count--removed">✕ ${job.removed} removido${job.removed !== 1 ? 's' : ''}</span>`);
+    if (job.unchanged) parts.push(`<span class="vs-count vs-count--ok">✓ ${job.unchanged} sem alteração</span>`);
+    if (job.errors)    parts.push(`<span class="vs-count vs-count--error">⚠ ${job.errors} erro${job.errors !== 1 ? 's' : ''}</span>`);
+    els.vsCounters.innerHTML = parts.join('');
+  }
+}
+
+async function startGroupVerification(group) {
+  const itemsToCheck = state.items.filter(
+    (item) => normalizeGroupKey(item.groupKey) === group.key && item.url
+  );
+
+  if (itemsToCheck.length === 0) {
+    showToast('Nenhum imóvel com URL neste conjunto para verificar.', 'error');
+    return;
+  }
+
+  const lastKey = `lastVerified_${group.key}`;
+  const stored = await chrome.storage.local.get([lastKey]);
+  const lastAt = stored[lastKey] || 0;
+  const hoursSince = (Date.now() - lastAt) / 3600000;
+  if (hoursSince < 24) {
+    const left = Math.ceil(24 - hoursSince);
+    showToast(`Conjunto verificado recentemente. Aguarde ${left}h para verificar novamente.`, 'info');
+    return;
+  }
+
+  const confirmMsg = `Verificar ${itemsToCheck.length} imóvel${itemsToCheck.length !== 1 ? 'is' : ''} do conjunto "${group.title}"? O processo abre e fecha abas em segundo plano (${Math.ceil(itemsToCheck.length * 6.5 / 60)} min estimado).`;
+  const confirmed = await confirmDialog({
+    title: 'Verificar preços',
+    message: confirmMsg,
+    confirmText: 'Verificar',
+    tone: 'primary'
+  });
+  if (!confirmed) return;
+
+  try {
+    const resp = await chrome.runtime.sendMessage({
+      type: 'RADAR_START_VERIFICATION',
+      groupKey: group.key,
+      groupTitle: group.title,
+      items: itemsToCheck.map((i) => ({ id: i.id, url: i.url }))
+    });
+
+    if (!resp?.ok) {
+      showToast(resp?.error || 'Não foi possível iniciar a verificação.', 'error');
+    }
+  } catch (err) {
+    showToast('Erro ao iniciar verificação: ' + (err?.message || String(err)), 'error');
+  }
+}
+
+// ══════════════════════════════════════════════════════════════
+//  AUTH
+// ══════════════════════════════════════════════════════════════
+
+function bindAuthEvents() {
+  document.getElementById('btn-signin')?.addEventListener('click', handleSignIn);
+  document.getElementById('btn-signout')?.addEventListener('click', handleSignOut);
+  document.getElementById('btn-upgrade')?.addEventListener('click', openUpgradePage);
+  document.getElementById('btn-upgrade-bar')?.addEventListener('click', openUpgradePage);
+  const mpBtn = document.getElementById('btn-upgrade-mp');
+  if (mpBtn) {
+    mpBtn.href = MERCADO_PAGO_URL;   // fallback se o JS falhar
+    mpBtn.addEventListener('click', (e) => { e.preventDefault(); openUpgradePage(); });
+  }
+  document.getElementById('btn-upgrade-close')?.addEventListener('click', () => {
+    document.getElementById('upgrade-modal').classList.add('hidden');
+  });
+
+  document.getElementById('btn-copy-uid')?.addEventListener('click', () => {
+    if (!authState.uid) return;
+    navigator.clipboard.writeText(authState.uid).then(() => {
+      const btn = document.getElementById('btn-copy-uid');
+      const orig = btn.textContent;
+      btn.textContent = 'Copiado ✓';
+      setTimeout(() => { btn.textContent = orig; }, 1800);
+    });
+  });
+
+  document.getElementById('btn-retry-sync')?.addEventListener('click', async () => {
+    if (!authState.uid || !authState.idToken) return;
+    const btn = document.getElementById('btn-retry-sync');
+    btn.disabled = true;
+    btn.textContent = 'Sincronizando...';
+    try {
+      const syncResult = await ensureUserDocument(authState.uid, authState.email, authState.displayName, authState.idToken);
+      authState.plan         = await fetchUserPlan(authState.uid, authState.idToken);
+      authState.role         = await fetchUserRole(authState.uid, authState.idToken);
+      authState.firestoreOk  = syncResult.ok;
+      authState.firestoreError = syncResult.error || null;
+      await persistSession();
+      showAuthState('user');
+      updatePlanLimitBar();
+      if (syncResult.ok) render();
+    } catch (err) {
+      authState.firestoreOk = false;
+      authState.firestoreError = err?.message || null;
+      showAuthState('user');
+    }
+  });
+}
+
+/**
+ * Inicializa auth:
+ * 1. Tenta carregar sessão cacheada do chrome.storage.
+ * 2. Se existir, usa diretamente (sem nova chamada de rede).
+ * 3. Se não, mostra botão de login.
+ */
+async function initAuth() {
+  showAuthState('loading');
+  try {
+    const stored = await chrome.storage.local.get(AUTH_SESSION_KEY);
+    const session = stored[AUTH_SESSION_KEY];
+    if (session?.uid && session?.idToken) {
+      Object.assign(authState, session, { loaded: true });
+      showAuthState('user');
+      // Atualiza plano em background sem travar a UI
+      refreshPlanInBackground();
+    } else {
+      authState.loaded = true;
+      showAuthState('login');
+    }
+  } catch {
+    authState.loaded = true;
+    showAuthState('login');
+  }
+}
+
+/** Atualiza plano silenciosamente sem bloquear a UI */
+async function refreshPlanInBackground() {
+  if (!authState.uid || !authState.idToken) return;
+  try {
+    // Tenta renovar o idToken automaticamente se tiver refreshToken
+    if (authState.refreshToken) {
+      try {
+        const renewed = await refreshIdToken(authState.refreshToken);
+        authState.idToken     = renewed.idToken;
+        authState.refreshToken = renewed.refreshToken;
+        await persistSession();
+      } catch (refreshErr) {
+        console.warn('[Radar] Falha ao renovar token, tentando com token atual:', refreshErr?.message);
+      }
+    }
+    // O backend tem a palavra final: ele aplica assinaturas que chegaram
+    // pelo webhook antes deste usuário existir. Se estiver fora do ar,
+    // cai na leitura direta do Firestore.
+    const claimed = await claimPlan(authState.idToken);
+    const plan = claimed?.plan || await fetchUserPlan(authState.uid, authState.idToken);
+    if (claimed?.planStatus) authState.planStatus = claimed.planStatus;
+    if (plan !== authState.plan) {
+      authState.plan = plan;
+      await persistSession();
+      showAuthState('user');
+      updatePlanLimitBar();
+      render();
+    }
+  } catch (err) {
+    // Token expirado ou sem rede — mantém plano cacheado, não sobrescreve com 'free'
+    console.warn('[Radar] refreshPlan falhou, mantendo plano cacheado:', err?.message);
+  }
+}
+
+async function handleSignIn() {
+  showAuthState('loading');
+  try {
+    const result = await signInWithGoogle();
+    authState.uid         = result.localId;
+    authState.email       = result.email;
+    authState.displayName = result.displayName || result.email?.split('@')[0] || 'Usuário';
+    authState.idToken     = result.idToken;
+    authState.refreshToken = result.refreshToken || null;
+    authState.loaded      = true;
+
+    // Garante documento no Firestore e busca plano + role
+    const syncResult = await ensureUserDocument(authState.uid, authState.email, authState.displayName, authState.idToken);
+    // Reivindica assinatura paga antes deste primeiro login (webhook → mp_pending).
+    const claimed = await claimPlan(authState.idToken);
+    authState.plan         = claimed?.plan || await fetchUserPlan(authState.uid, authState.idToken);
+    authState.planStatus   = claimed?.planStatus || '';
+    authState.role         = await fetchUserRole(authState.uid, authState.idToken);
+    authState.firestoreOk  = syncResult.ok;
+    authState.firestoreError = syncResult.error || null;
+
+    await persistSession();
+    location.reload();          // reinicia a extensão com a sessão já salva
+  } catch (err) {
+    console.error('Erro no login:', err);
+    authState.loaded = true;
+    showAuthState('login');
+    showToast(`Falha no login: ${err.message}`, 'error');
+  }
+}
+
+async function handleSignOut() {
+  showAuthState('loading');
+  try {
+    await firebaseSignOut();
+  } catch { /* ignora erros de revogação */ }
+
+  try {
+    await chrome.storage.local.remove(AUTH_SESSION_KEY);
+  } catch { /* ignora */ }
+
+  location.reload();            // reinicia a extensão limpa, sem estado fantasma
+}
+
+async function persistSession() {
+  await chrome.storage.local.set({
+    [AUTH_SESSION_KEY]: {
+      uid:          authState.uid,
+      email:        authState.email,
+      displayName:  authState.displayName,
+      idToken:      authState.idToken,
+      refreshToken: authState.refreshToken || null,
+      plan:         authState.plan,
+      planStatus:   authState.planStatus || '',
+      role:         authState.role || '',
+    }
+  });
+}
+
+/**
+ * Atualiza a UI do banner de auth.
+ * @param {'loading'|'login'|'user'} state
+ */
+function showAuthState(s) {
+  document.getElementById('auth-loading').classList.toggle('hidden', s !== 'loading');
+  document.getElementById('auth-login').classList.toggle('hidden', s !== 'login');
+  document.getElementById('auth-user').classList.toggle('hidden', s !== 'user');
+
+  if (s === 'user') {
+    const isPremium = authState.plan === 'premium';
+    document.getElementById('auth-username').textContent = authState.displayName || authState.email || '';
+    const badge = document.getElementById('auth-plan-badge');
+    badge.textContent = isPremium ? 'PREMIUM' : 'FREE';
+    badge.className   = `plan-badge ${isPremium ? 'plan-badge--premium' : 'plan-badge--free'}`;
+    document.getElementById('btn-upgrade').classList.toggle('hidden', isPremium);
+    document.getElementById('toggle-settings')?.classList.toggle('hidden', !isPremium);
+    document.getElementById('toggle-admin')?.classList.toggle('hidden', authState.role !== 'admin');
+
+    // Mostra aviso se Firestore não sincronizou
+    const syncWarning = document.getElementById('auth-sync-warning');
+    if (syncWarning) {
+      const failed = authState.firestoreOk === false;
+      syncWarning.classList.toggle('hidden', !failed);
+      if (failed) {
+        const msgEl = document.getElementById('auth-sync-warning-msg');
+        if (msgEl) {
+          const detail = authState.firestoreError ? ` (${authState.firestoreError})` : '';
+          msgEl.textContent = `⚠ Banco não sincronizado${detail}`;
+        }
+        const retryBtn = document.getElementById('btn-retry-sync');
+        if (retryBtn) { retryBtn.disabled = false; retryBtn.textContent = 'Tentar Sincronizar'; }
+      }
+    }
+  } else {
+    document.getElementById('auth-sync-warning')?.classList.add('hidden');
+  }
+}
+
+async function openUpgradePage() {
+  // Sem login não dá pra vincular o pagamento a ninguém — manda pro link do plano.
+  if (!authState.idToken) {
+    window.open(MERCADO_PAGO_URL, '_blank');
+    return;
+  }
+  // Checkout com external_reference = uid: o webhook sabe exatamente
+  // quem pagou, sem depender de o e-mail do MP bater com o do Google.
+  const url = await createSubscriptionCheckout(authState.idToken);
+  window.open(url || MERCADO_PAGO_URL, '_blank');
+}
+
+/** Mostra modal de upgrade com mensagem customizada */
+function showUpgradeModal(msg = '') {
+  if (msg) document.getElementById('upgrade-modal-msg').textContent = msg;
+  document.getElementById('upgrade-modal').classList.remove('hidden');
+}
+
+/** Mostra/oculta a barra de limite do plano free */
+function updatePlanLimitBar() {
+  const bar = document.getElementById('plan-limit-bar');
+  if (!bar) return;
+  if (authState.plan === 'premium') {
+    bar.classList.add('hidden');
+    return;
+  }
+  const count = state.items.length;
+  const warn  = PLAN_LIMITS.free.warnAt;
+  if (count >= warn) {
+    const counter = document.getElementById('plan-limit-count');
+    if (counter) counter.textContent = count;
+    bar.classList.remove('hidden');
+  } else {
+    bar.classList.add('hidden');
+  }
+}
+
+// ══════════════════════════════════════════════════════════════
 
 async function loadItems() {
   const result = await chrome.storage.local.get([STORAGE_KEY, GROUP_STORAGE_KEY]);
@@ -156,27 +681,7 @@ async function loadItems() {
 }
 
 function normalizeItem(item) {
-  const price = Number(item.priceCurrent ?? item.price ?? 0);
-  return {
-    id: item.id || crypto.randomUUID(),
-    title: item.title || 'Sem título',
-    portal: item.portal || 'manual',
-    url: item.url || '',
-    price: price,
-    priceInitial: Number(item.priceInitial ?? price),
-    priceCurrent: price,
-    recordDate: item.recordDate || todayISO(),
-    status: item.status || 'active',
-    groupKey: (item.groupKey || item.group || '').trim(),
-    typology: (item.typology || '').trim(),
-    location: (item.location || '').trim(),
-    tagline: (item.tagline || '').trim(),
-    notes: (item.notes || '').trim(),
-    isManual: item.isManual !== false,
-    createdAt: item.createdAt || new Date().toISOString(),
-    updatedAt: item.updatedAt || new Date().toISOString(),
-    history: Array.isArray(item.history) ? item.history : []
-  };
+  return normalizeProperty(item);
 }
 
 async function persistItems() {
@@ -198,6 +703,20 @@ function toggleFormPanel(forceOpen = false) {
 
   if (!shouldOpen) {
     closeAndResetForm();
+    return;
+  }
+
+  // Bloqueia novo cadastro se não estiver logado (edição de item existente é permitida)
+  if (!state.editingId && !authState.uid) {
+    const banner = document.getElementById('auth-banner');
+    if (banner) {
+      banner.classList.remove('auth-banner--pulse');
+      // força reflow para reiniciar animação
+      void banner.offsetWidth;
+      banner.classList.add('auth-banner--pulse');
+      banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      setTimeout(() => banner.classList.remove('auth-banner--pulse'), 1500);
+    }
     return;
   }
 
@@ -238,9 +757,10 @@ function resetForm() {
   els.fields.status.value = 'active';
   els.fields.groupSelect.value = '';
   els.fields.groupKey.value = '';
-  els.formTitle.textContent = 'Novo imóvel manual';
-  els.saveBtn.textContent = 'Salvar imóvel';
+  els.formTitle.textContent = 'Novo imóvel';
+  els.saveBtn.textContent = 'Salvar';
   els.cancelEdit.classList.add('hidden');
+  els.formPanel.classList.remove('is-editing');
   fillToday();
   populateGroupOptions();
 }
@@ -253,19 +773,29 @@ async function saveFromForm() {
   const formData = readForm();
 
   if (!formData.title || !formData.url || Number.isNaN(formData.price) || formData.price <= 0) {
-    alert('Preencha título, link e preço corretamente.');
+    showToast('Preencha título, link e preço corretamente.', 'error');
     return;
   }
 
+  // Verifica limite do plano free apenas para novos registros
+  const isNew = !formData.id;
+  if (isNew && authState.plan !== 'premium') {
+    const limit = PLAN_LIMITS.free.maxProperties;
+    if (state.items.length >= limit) {
+      showUpgradeModal(`Você atingiu o limite de ${limit} imóveis do plano gratuito. Assine o Premium para cadastros ilimitados.`);
+      return;
+    }
+  }
+
   if (els.fields.groupSelect.value === GROUP_NEW_VALUE && !formData.groupKey) {
-    alert('Digite o nome do novo conjunto para cadastrá-lo.');
+    showToast('Digite o nome do novo conjunto para cadastrá-lo.', 'error');
     els.fields.groupKey.focus();
     return;
   }
 
   const duplicate = state.items.find((item) => item.id !== formData.id && sameComparableUrl(item.url, formData.url));
   if (duplicate) {
-    alert('Já existe um imóvel salvo com esse link. Edite o registro existente em vez de criar duplicado.');
+    showToast('Já existe um imóvel salvo com esse link. Edite o registro existente.', 'error');
     return;
   }
 
@@ -333,6 +863,7 @@ async function saveFromForm() {
   closeAndResetForm();
   resetPagination();
   render();
+  updatePlanLimitBar();
 }
 
 function readForm() {
@@ -356,6 +887,8 @@ function readForm() {
     location: els.fields.location.value.trim(),
     tagline: els.fields.tagline.value.trim(),
     notes: els.fields.notes.value.trim(),
+    area: Number(els.fields.area?.value || 0),
+    condoName: els.fields.condoName?.value.trim() || '',
     isManual: state.editingId
       ? (state.items.find((item) => item.id === state.editingId)?.isManual ?? true)
       : true
@@ -363,25 +896,128 @@ function readForm() {
 }
 
 function render() {
+  // Detecta imóveis duplicados (mesmo imóvel, imobiliárias diferentes) antes da análise
+  state.dupIndex = buildDuplicateIndex(state.items);
+  // Análise de conjuntos sempre usa TODOS os itens (filtro não afeta estatísticas)
+  const allGroups = buildGroupMetrics(state.items);
+
+  // Valida filtro de grupo ANTES de computar filtered — evita stale filter
+  if (state.listFilterGroupKey !== null) {
+    const visibleGroups = allGroups.filter((g) => g.count >= 1);
+    if (!visibleGroups.some((g) => g.key === state.listFilterGroupKey)) {
+      state.listFilterGroupKey = null;
+    }
+  }
+
   const filtered = getFilteredItems();
-  const groups = buildGroupMetrics(filtered);
-  renderStats(filtered, groups);
-  renderGroupInsights(groups);
-  renderList(filtered, groups);
+  renderStats(filtered, allGroups);
+  renderGroupInsights(allGroups);
+  renderList(filtered, allGroups);
+  selectionPanel.refreshIfOpen();
 }
 
 function renderStats(filtered, groups) {
-  const comparablePrices = getComparableItems(state.items).map((item) => Number(item.priceCurrent)).filter(Boolean);
+  const comparablePrices = dedupeComparableValues(getComparableItems(state.items), state.dupIndex);
   els.statTotal.textContent = String(state.items.length);
   els.statActive.textContent = String(state.items.filter((item) => item.status === 'active' || item.status === 'price_changed').length);
   els.statGroups.textContent = String(groups.length);
-  els.statMedian.textContent = comparablePrices.length ? formatCurrency(percentile(comparablePrices, 0.5)) : 'R$ 0,00';
+  els.statMedian.textContent = comparablePrices.length ? formatCurrency(percentile(comparablePrices, 0.5)) : '—';
 
-  els.resultsSummary.textContent = `${filtered.length} resultado${filtered.length === 1 ? '' : 's'} · ${groups.length} conjunto${groups.length === 1 ? '' : 's'} comparável${groups.length === 1 ? '' : 'is'}`;
+  const baseText = `${filtered.length} resultado${filtered.length === 1 ? '' : 's'} · ${groups.length} conjunto${groups.length === 1 ? '' : 's'} comparáve${groups.length === 1 ? 'l' : 'is'}`;
+  const filterParts = [];
+  if (state.listFilterGroupKey !== null) filterParts.push(`conjunto: ${getCatalogLabelByKey(state.listFilterGroupKey) || state.listFilterGroupKey}`);
+  if (state.searchQuery.trim()) filterParts.push(`busca: "${state.searchQuery.trim()}"`);
+  if (state.statusFilter) filterParts.push(`status: ${statusLabel(state.statusFilter)}`);
+  if (hasActiveFilters(state.filters)) filterParts.push('filtros de captação');
+  els.resultsSummary.textContent = filterParts.length ? `${baseText} · ${filterParts.join(' · ')}` : baseText;
+
+  // Sync sort select
+  const sortEl = document.getElementById('list-sort');
+  if (sortEl && sortEl.value !== state.sortOrder) sortEl.value = state.sortOrder;
+
+  // Sync status filter chips
+  document.querySelectorAll('.status-filter-chip').forEach((chip) => {
+    const chipStatus = chip.dataset.status || null;
+    chip.classList.toggle('is-active', chipStatus === state.statusFilter);
+  });
+
+  // Sync bulk toggle button
+  const bulkToggle = document.getElementById('bulk-toggle');
+  if (bulkToggle) {
+    bulkToggle.textContent = state.bulkMode ? '☑ Selecionando' : '☐ Selecionar';
+    bulkToggle.classList.toggle('is-active', state.bulkMode);
+  }
+
+  // Show/hide bulk bar
+  const bulkBar = document.getElementById('bulk-bar');
+  if (bulkBar) {
+    bulkBar.classList.toggle('hidden', !state.bulkMode || state.bulkSelection.size === 0);
+    const countEl = document.getElementById('bulk-count');
+    if (countEl) countEl.textContent = `${state.bulkSelection.size} selecionado${state.bulkSelection.size !== 1 ? 's' : ''}`;
+  }
 }
 
 function getFilteredItems() {
-  return [...state.items].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+  let items = [...state.items];
+
+  // Status filter
+  if (state.statusFilter) {
+    items = items.filter((item) => item.status === state.statusFilter);
+  }
+
+  // Filtros avançados de captação (preço, m², quartos, vagas, tipo, local, portal)
+  if (hasActiveFilters(state.filters)) {
+    items = items.filter((item) => matchesFilters(item, state.filters));
+  }
+
+  // Filtro por conjunto selecionado
+  if (state.listFilterGroupKey !== null) {
+    items = items.filter((item) => normalizeGroupKey(item.groupKey) === state.listFilterGroupKey);
+  }
+
+  // Filtro de busca por ID, título, localização ou valor
+  const q = state.searchQuery.trim();
+  if (q) {
+    const ql = q.toLowerCase();
+    const qDigits = q.replace(/\D/g, '');
+    items = items.filter((item) => {
+      if (item.id.toLowerCase().includes(ql)) return true;
+      if (item.title.toLowerCase().includes(ql)) return true;
+      if ((item.location || '').toLowerCase().includes(ql)) return true;
+      if (qDigits.length >= 2) {
+        const priceDigits = String(Math.round(item.priceCurrent || item.price || 0));
+        if (priceDigits.includes(qDigits)) return true;
+      }
+      return false;
+    });
+  }
+
+  // Sort
+  switch (state.sortOrder) {
+    case 'price-asc':
+      items.sort((a, b) => (Number(a.priceCurrent) || 0) - (Number(b.priceCurrent) || 0));
+      break;
+    case 'date-desc':
+      items.sort((a, b) => (b.recordDate || '').localeCompare(a.recordDate || ''));
+      break;
+    case 'date-asc':
+      items.sort((a, b) => (a.recordDate || '').localeCompare(b.recordDate || ''));
+      break;
+    case 'days-desc':
+      items.sort((a, b) => (daysSince(b.recordDate) || 0) - (daysSince(a.recordDate) || 0));
+      break;
+    case 'sqm-asc':
+      items.sort((a, b) => {
+        const aSqm = a.area > 0 ? (Number(a.priceCurrent) / a.area) : Infinity;
+        const bSqm = b.area > 0 ? (Number(b.priceCurrent) / b.area) : Infinity;
+        return aSqm - bSqm;
+      });
+      break;
+    default: // price-desc
+      items.sort((a, b) => (Number(b.priceCurrent) || 0) - (Number(a.priceCurrent) || 0));
+  }
+
+  return items;
 }
 
 function buildGroupMetrics(items) {
@@ -399,17 +1035,20 @@ function buildGroupMetrics(items) {
 
   return [...bucket.entries()]
     .map(([key, groupedItems]) => {
-      const values = groupedItems.map((item) => Number(item.priceCurrent)).filter(Boolean);
+      // Deduplica: um valor por imóvel único (anúncios repetidos não distorcem a estatística)
+      const values = dedupeComparableValues(groupedItems, state.dupIndex);
+      const uniqueCount = values.length;
       return {
         key,
         title: groupedItems[0]?.groupKey || key,
         items: groupedItems,
-        count: groupedItems.length,
+        count: uniqueCount,                 // imóveis únicos (base da análise)
+        rawCount: groupedItems.length,      // total de anúncios capturados
         median: percentile(values, 0.5),
         p25: percentile(values, 0.25),
         p75: percentile(values, 0.75),
-        min: Math.min(...values),
-        max: Math.max(...values)
+        min: values.length ? Math.min(...values) : 0,
+        max: values.length ? Math.max(...values) : 0
       };
     })
     .sort((a, b) => b.count - a.count || a.median - b.median);
@@ -419,116 +1058,124 @@ function renderGroupInsights(groups) {
   els.groupList.innerHTML = '';
 
   const visibleGroups = groups.filter((group) => group.count >= 1);
-  const hasGroups = state.items.length > 0 && visibleGroups.length > 0;
-  els.insightsPanel.classList.toggle('hidden', !hasGroups);
+  // Painel visível sempre que há itens — mesmo sem conjuntos, exibe "Todos"
+  const hasItems = state.items.length > 0;
+  els.insightsPanel.classList.toggle('hidden', !hasItems);
 
-  if (!hasGroups) {
-    state.selectedGroupKey = '';
-    renderSelectedGroupDetail(null);
-    return;
-  }
+  if (!hasItems) return;
 
-  const selectedExists = visibleGroups.some((group) => group.key === state.selectedGroupKey);
-  if (!selectedExists) {
-    state.selectedGroupKey = visibleGroups[0].key;
-  }
+  // ── Card "Todos os anúncios" — sempre presente quando há itens ──
+  const totalCount = state.items.length;
+  const ungroupedCount = state.items.filter((i) => !String(i.groupKey || '').trim()).length;
+  const allCard = document.createElement('article');
+  allCard.className = 'group-card group-card--all';
+  allCard.classList.toggle('is-selected', state.listFilterGroupKey === null);
+  allCard.innerHTML = `
+    <div class="group-card__top">
+      <div>
+        <h3 class="group-card__title">Todos os anúncios</h3>
+        <p class="group-card__sub">${totalCount} imóvel${totalCount !== 1 ? 'is' : ''} · ${visibleGroups.length} conjunto${visibleGroups.length !== 1 ? 's' : ''}${ungroupedCount ? ` · ${ungroupedCount} sem conjunto` : ''}</p>
+      </div>
+      <span class="group-card__count">${totalCount}</span>
+    </div>
+  `;
+  allCard.addEventListener('click', () => {
+    state.listFilterGroupKey = null;
+    resetPagination();
+    render();
+    refreshExportGroupsIfOpen();
+  });
+  els.groupList.appendChild(allCard);
 
+  // ── Cards de cada conjunto ────────────────────────────────
   for (const group of visibleGroups) {
     const node = els.groupTemplate.content.firstElementChild.cloneNode(true);
     node.querySelector('.group-card__title').textContent = group.title;
-    node.querySelector('.group-card__sub').textContent = `${group.count} imóvel${group.count === 1 ? '' : 'is'} no grupo · faixa ${formatCurrency(group.min)} a ${formatCurrency(group.max)}`;
-    node.querySelector('.group-card__count').textContent = `${group.count} item${group.count === 1 ? '' : 's'}`;
+    const dupCount = (group.rawCount || group.count) - group.count;
+    const subBase = `${group.count} imóve${group.count === 1 ? 'l' : 'is'} único${group.count === 1 ? '' : 's'}`;
+    node.querySelector('.group-card__sub').textContent = dupCount > 0
+      ? `${subBase} · ${dupCount} duplicado${dupCount === 1 ? '' : 's'} · clique para filtrar`
+      : `${subBase} · clique para filtrar`;
+    node.querySelector('.group-card__count').textContent = `${group.count} amostra${group.count === 1 ? '' : 's'}`;
     node.querySelector('.group-median').textContent = formatCurrency(group.median);
     node.querySelector('.group-p25').textContent = formatCurrency(group.p25);
     node.querySelector('.group-p75').textContent = formatCurrency(group.p75);
-    node.classList.toggle('is-selected', group.key === state.selectedGroupKey);
+    node.querySelector('.group-min').textContent = formatCurrency(group.min);
+    node.querySelector('.group-max').textContent = formatCurrency(group.max);
+    node.querySelector('.group-spread').textContent = formatCurrency(group.max - group.min);
+    node.classList.toggle('is-selected', group.key === state.listFilterGroupKey);
+
+    // Clique no card filtra a lista
     node.addEventListener('click', () => {
-      state.selectedGroupKey = group.key;
-      renderGroupInsights(groups);
+      state.listFilterGroupKey = group.key;
+      resetPagination();
+      render();
+      refreshExportGroupsIfOpen();
     });
+
+    // Botão gráfico
+    const chartBtn = node.querySelector('.group-chart-btn');
+    if (chartBtn) {
+      chartBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openChartModal(group);
+      });
+    }
+
+    // Botão verificar preços (não propaga o clique para o card)
+    const verifyBtn = node.querySelector('.group-verify-btn');
+    if (verifyBtn) {
+      verifyBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        await startGroupVerification(group);
+      });
+    }
+
+    // Notas do conjunto
+    const notesToggle = node.querySelector('.group-notes-toggle');
+    const notesWrap = node.querySelector('.group-card__notes-wrap');
+    const notesInput = node.querySelector('.group-notes-input');
+    const notesSave = node.querySelector('.group-notes-save');
+    const catalogEntry = state.groupCatalog.find((e) => e.key === group.key);
+    if (notesInput && catalogEntry) notesInput.value = catalogEntry.notes || '';
+    if (notesToggle) {
+      notesToggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        notesWrap?.classList.toggle('hidden');
+      });
+    }
+    if (notesSave) {
+      notesSave.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const notes = notesInput?.value?.trim() || '';
+        const idx = state.groupCatalog.findIndex((e) => e.key === group.key);
+        if (idx >= 0) {
+          state.groupCatalog[idx] = { ...state.groupCatalog[idx], notes };
+          await persistItems();
+          notesSave.textContent = 'Salvo ✓';
+          setTimeout(() => { notesSave.textContent = 'Salvar nota'; }, 1800);
+        }
+      });
+    }
+
+    // Botão excluir conjunto (não propaga o clique para o card)
+    const deleteBtn = node.querySelector('.group-delete-btn');
+    deleteBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await deleteGroupByKey(group.key, group.title);
+    });
+
     els.groupList.appendChild(node);
   }
-
-  renderSelectedGroupDetail(visibleGroups.find((group) => group.key === state.selectedGroupKey) || null);
 }
 
-function renderSelectedGroupDetail(group) {
-  if (!group) {
-    els.groupDetail.classList.add('hidden');
-    els.groupDetailItems.innerHTML = '';
-    return;
-  }
-
-  els.groupDetail.classList.remove('hidden');
-  els.groupDetailTitle.textContent = group.title;
-  els.groupDetailMeta.textContent = `${group.count} imóvel${group.count === 1 ? '' : 'is'} ativo${group.count === 1 ? '' : 's'} usado${group.count === 1 ? '' : 's'} na leitura estatística local.`;
-  els.groupDetailCount.textContent = `${group.count} item${group.count === 1 ? '' : 's'}`;
-  els.groupDetailMedian.textContent = formatCurrency(group.median);
-  els.groupDetailP25.textContent = formatCurrency(group.p25);
-  els.groupDetailP75.textContent = formatCurrency(group.p75);
-  els.groupDetailMin.textContent = formatCurrency(group.min);
-  els.groupDetailMax.textContent = formatCurrency(group.max);
-  els.groupDetailSpread.textContent = formatCurrency(group.max - group.min);
-
-  if (group.count === 1) {
-    els.groupDetailNote.textContent = 'Só existe 1 imóvel ativo nesse conjunto. A mediana existe, mas ainda não há base boa para comparação. Continue rastreando mais anúncios desse mesmo grupo.';
-  } else if (group.count < 3) {
-    els.groupDetailNote.textContent = 'A análise já aparece, mas a amostra ainda é baixa. Use a mediana com cautela.';
-  } else {
-    els.groupDetailNote.textContent = 'Leitura local do conjunto com mediana, quartis e faixa de preço. Clique nos botões do grupo nos cards para abrir esta análise rapidamente.';
-  }
-
-  els.groupDetailItems.innerHTML = '';
-  const orderedItems = [...group.items].sort((a, b) => Number(b.priceCurrent) - Number(a.priceCurrent));
-  orderedItems.forEach((item) => {
-    const delta = group.median ? (((Number(item.priceCurrent) - group.median) / group.median) * 100) : 0;
-    const estimation = classifyEstimation(delta, group, item);
-
-    const article = document.createElement('article');
-    article.className = 'group-detail__item';
-    article.innerHTML = `
-      <div class="group-detail__item-top">
-        <div class="group-detail__item-main">
-          <strong class="group-detail__item-title"></strong>
-          <span class="group-detail__item-meta"></span>
-        </div>
-        <div class="group-detail__item-main">
-          <strong class="group-detail__item-price"></strong>
-          <span class="group-detail__item-meta item-delta"></span>
-        </div>
-      </div>
-      <div class="group-detail__item-actions">
-        <span class="estimation-chip estimation-chip--inline item-estimation-chip"></span>
-        <button type="button" class="ghost-btn item-edit-btn">Editar</button>
-        <a class="link-btn item-open-link" target="_blank" rel="noopener noreferrer">Abrir anúncio</a>
-      </div>
-    `;
-
-    article.dataset.tone = estimation.tone;
-    article.querySelector('.group-detail__item-title').textContent = item.title;
-    article.querySelector('.group-detail__item-meta').textContent = [item.typology || 'Tipologia não informada', item.location || 'Local não informado', statusLabel(item.status)].join(' · ');
-    article.querySelector('.group-detail__item-price').textContent = formatCurrency(item.priceCurrent ?? item.price);
-    article.querySelector('.item-delta').textContent = group.count > 1
-      ? `${formatPercent(delta)} vs mediana · ${estimation.label}`
-      : 'Sem base comparável suficiente ainda';
-
-    const estimationChip = article.querySelector('.item-estimation-chip');
-    estimationChip.textContent = estimation.label;
-    estimationChip.dataset.tone = estimation.tone;
-
-    const openLink = article.querySelector('.item-open-link');
-    openLink.href = item.url;
-    article.querySelector('.item-edit-btn').addEventListener('click', () => editItem(item.id));
-
-    els.groupDetailItems.appendChild(article);
-  });
-}
 
 function focusGroupAnalysis(groupKey) {
   const normalized = normalizeGroupKey(groupKey);
   if (!normalized) return;
 
-  state.selectedGroupKey = normalized;
+  state.listFilterGroupKey = normalized;
+  resetPagination();
   render();
   els.insightsPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -549,6 +1196,11 @@ function renderList(items, groups) {
 
   els.emptyState.classList.toggle('hidden', hasData && hasFiltered);
   els.resultsHeader.classList.toggle('hidden', !hasData);
+
+  // Barra de busca: visível quando há dados
+  const listSearchBar = document.getElementById('list-search-bar');
+  if (listSearchBar) listSearchBar.classList.toggle('hidden', !hasData);
+  document.getElementById('status-filter-bar')?.classList.toggle('hidden', !hasData);
   els.paginationBottom.classList.toggle('hidden', !hasData || !hasFiltered);
 
   if (!hasData) {
@@ -572,7 +1224,33 @@ function renderList(items, groups) {
   for (const item of pageItems) {
     const node = els.propertyTemplate.content.firstElementChild.cloneNode(true);
     node.dataset.id = item.id;
+    node.dataset.status = item.status;
     node.classList.toggle('is-editing', state.editingId === item.id);
+
+    // Bulk checkbox
+    const bulkCb = node.querySelector('.property-bulk-cb');
+    if (bulkCb) {
+      bulkCb.classList.toggle('hidden', !state.bulkMode);
+      bulkCb.checked = state.bulkSelection.has(item.id);
+      bulkCb.addEventListener('change', () => {
+        if (bulkCb.checked) state.bulkSelection.add(item.id);
+        else state.bulkSelection.delete(item.id);
+        renderStats(getFilteredItems(), buildGroupMetrics(state.items));
+      });
+    }
+
+    // Selo de duplicado — mesmo imóvel anunciado por imobiliárias diferentes
+    const dupCluster = state.dupIndex.get(item.id);
+    if (dupCluster && dupCluster.size > 1) {
+      const topline = node.querySelector('.property-topline');
+      if (topline) {
+        const badge = document.createElement('span');
+        badge.className = 'dup-badge';
+        badge.title = 'Provável mesmo imóvel anunciado por imobiliárias diferentes. Conta como 1 na análise.';
+        badge.textContent = `≈ Duplicado (${dupCluster.size})`;
+        topline.appendChild(badge);
+      }
+    }
 
     node.querySelector('.portal-badge').textContent = portalLabel(item.portal);
 
@@ -588,9 +1266,50 @@ function renderList(items, groups) {
     statusBadge.dataset.status = item.status;
 
     node.querySelector('.property-title').textContent = item.title;
-    node.querySelector('.property-tagline').textContent = item.tagline || 'Sem observação curta.';
-    node.querySelector('.property-price').textContent = formatCurrency(item.priceCurrent ?? item.price);
-    node.querySelector('.property-date').textContent = `Incluído em ${formatDate(item.recordDate)}`;
+    const thumb = node.querySelector('.property-thumb');
+    if (thumb && item.imageUrl) {
+      thumb.src = item.imageUrl;
+      thumb.classList.remove('hidden');
+      thumb.addEventListener('error', () => thumb.classList.add('hidden'), { once: true });
+    }
+    const taglineEl = node.querySelector('.property-tagline');
+    if (taglineEl) taglineEl.textContent = item.tagline || item.location || '';
+    const priceInitial = Number(item.priceInitial);
+    const priceCurrent = Number(item.priceCurrent ?? item.price);
+
+    node.querySelector('.property-price').textContent = formatCurrency(priceCurrent);
+
+    // Previous price (strikethrough) — shows priceInitial when it differs from current
+    const pricePrevEl = node.querySelector('.property-price-prev');
+    if (pricePrevEl && priceInitial && priceInitial !== priceCurrent) {
+      pricePrevEl.textContent = formatCurrency(priceInitial);
+      pricePrevEl.classList.remove('hidden');
+    }
+
+    // Price per m²
+    const priceSqmEl = node.querySelector('.property-price-sqm');
+    if (priceSqmEl && item.area > 0 && priceCurrent > 0) {
+      priceSqmEl.textContent = `${formatCurrency(priceCurrent / item.area)}/m²`;
+      priceSqmEl.classList.remove('hidden');
+    }
+
+    // Price variation indicator
+    const priceDeltaEl = node.querySelector('.price-delta');
+    if (priceInitial && priceInitial !== priceCurrent) {
+      const diffPct = ((priceCurrent - priceInitial) / priceInitial) * 100;
+      const isDown = diffPct < 0;
+      priceDeltaEl.textContent = `${isDown ? '▼' : '▲'} ${Math.abs(diffPct).toFixed(1).replace('.', ',')}% do inicial`;
+      priceDeltaEl.className = `price-delta ${isDown ? 'price-delta--down' : 'price-delta--up'}`;
+    } else {
+      priceDeltaEl.classList.add('hidden');
+    }
+
+    const dateEl = node.querySelector('.property-date');
+    if (dateEl) dateEl.textContent = item.recordDate ? formatDate(item.recordDate) : '';
+    // Monitoring days
+    const days = daysSince(item.recordDate);
+    node.querySelector('.monitoring-days').textContent = days !== null ? `${days}d monitorando` : '';
+
     node.querySelector('.property-location').textContent = item.location || 'Não informado';
     node.querySelector('.property-updated').textContent = formatDateTime(item.updatedAt);
     node.querySelector('.property-group').textContent = item.groupKey || 'Sem conjunto';
@@ -606,10 +1325,16 @@ function renderList(items, groups) {
     renderComparableBox(node, item, groupsByKey.get(normalizeGroupKey(item.groupKey)));
 
     const details = node.querySelector('.property-card__details');
-    node.querySelector('.expand-btn').addEventListener('click', () => {
+    const expandBtn = node.querySelector('.expand-btn');
+    expandBtn.addEventListener('click', () => {
       const isHidden = details.classList.contains('hidden');
       details.classList.toggle('hidden', !isHidden);
-      node.querySelector('.expand-btn').textContent = isHidden ? 'Fechar' : 'Abrir';
+      expandBtn.textContent = isHidden ? '✕' : '⤢';
+      expandBtn.classList.toggle('expand-btn--open', isHidden);
+      node.classList.toggle('is-expanded', isHidden);
+      if (isHidden) {
+        requestAnimationFrame(() => node.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+      }
     });
 
     node.querySelector('.edit-btn').addEventListener('click', () => editItem(item.id));
@@ -690,7 +1415,7 @@ function classifyEstimation(delta, group, item) {
 }
 
 function updatePaginationInfo(currentPage, totalPages, enabled) {
-  const text = `Página ${currentPage} de ${totalPages}`;
+  const text = `${currentPage} / ${totalPages}`;
   els.pageInfoTop.textContent = text;
   els.pageInfoBottom.textContent = text;
 
@@ -737,9 +1462,12 @@ function editItem(id) {
   els.fields.location.value = item.location || '';
   els.fields.tagline.value = item.tagline || '';
   els.fields.notes.value = item.notes || '';
+  if (els.fields.area) els.fields.area.value = item.area || '';
+  if (els.fields.condoName) els.fields.condoName.value = item.condoName || '';
   els.formTitle.textContent = 'Editar imóvel existente';
   els.saveBtn.textContent = 'Salvar alterações';
   els.cancelEdit.classList.remove('hidden');
+  els.formPanel.classList.add('is-editing');
   toggleFormPanel(true);
   render();
 }
@@ -767,7 +1495,11 @@ async function duplicateItem(id) {
 }
 
 async function deleteItem(id) {
-  const confirmed = confirm('Excluir este imóvel da base local?');
+  const confirmed = await confirmDialog({
+    title: 'Excluir imóvel',
+    message: 'Excluir este imóvel da base local? Essa ação não pode ser desfeita.',
+    confirmText: 'Excluir'
+  });
   if (!confirmed) return;
 
   if (state.editingId === id) {
@@ -777,6 +1509,37 @@ async function deleteItem(id) {
   state.items = state.items.filter((item) => item.id !== id);
   await persistItems();
   render();
+  showToast('Imóvel excluído.', 'success');
+}
+
+async function deleteGroupByKey(groupKey, groupTitle) {
+  const groupItems = state.items.filter(
+    (item) => normalizeGroupKey(item.groupKey) === groupKey
+  );
+  if (groupItems.length === 0) return;
+
+  const label = groupTitle || groupItems[0].groupKey || groupKey;
+  const confirmed = await confirmDialog({
+    title: 'Excluir conjunto comparável',
+    message: `Excluir todos os ${groupItems.length} imóve${groupItems.length === 1 ? 'l' : 'is'} do conjunto "${label}"? Essa ação não pode ser desfeita.`,
+    confirmText: 'Excluir conjunto'
+  });
+  if (!confirmed) return;
+
+  const idsToRemove = new Set(groupItems.map((item) => item.id));
+  if (state.editingId && idsToRemove.has(state.editingId)) {
+    closeAndResetForm();
+  }
+
+  state.items = state.items.filter((item) => !idsToRemove.has(item.id));
+  // Remove o conjunto do catálogo para o rótulo vazio não persistir no dropdown
+  state.groupCatalog = state.groupCatalog.filter((entry) => entry.key !== groupKey);
+  if (state.listFilterGroupKey === groupKey) state.listFilterGroupKey = null;
+  await persistItems();
+  populateGroupOptions();
+  render();
+  updatePlanLimitBar();
+  showToast(`Conjunto "${label}" excluído (${idsToRemove.size} imóve${idsToRemove.size === 1 ? 'l' : 'is'}).`, 'success');
 }
 
 async function quickUpdateStatus(id, status) {
@@ -802,6 +1565,223 @@ async function quickUpdateStatus(id, status) {
   render();
 }
 
+// ══════════════════════════════════════════════════════════════
+//  CSV EXPORT
+// ══════════════════════════════════════════════════════════════
+
+function itemsToCsvBlob(items) {
+  const header = ['id', 'titulo', 'portal', 'url', 'preco', 'preco_inicial', 'area_m2', 'preco_por_m2', 'status', 'conjunto', 'tipologia', 'localizacao', 'data_registro', 'dias_monitorando', 'observacoes'];
+  const rows = items.map((item) => {
+    const sqm = item.area > 0 && item.priceCurrent > 0 ? Math.round(item.priceCurrent / item.area) : '';
+    return [
+      item.id,
+      item.title,
+      portalLabel(item.portal),
+      item.url,
+      item.priceCurrent || item.price || 0,
+      item.priceInitial || '',
+      item.area || '',
+      sqm,
+      statusLabel(item.status),
+      item.groupKey || '',
+      item.typology || '',
+      item.location || '',
+      item.recordDate || '',
+      daysSince(item.recordDate) ?? '',
+      (item.notes || '').replace(/\n/g, ' ')
+    ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',');
+  });
+  const csv = [header.join(','), ...rows].join('\r\n');
+  return new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
+}
+
+function exportCsv() {
+  const blob = itemsToCsvBlob(state.items);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `radar-imoveis-${todayISO()}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ══════════════════════════════════════════════════════════════
+//  BULK ACTIONS
+// ══════════════════════════════════════════════════════════════
+
+async function bulkDelete() {
+  if (!state.bulkSelection.size) return;
+  const n = state.bulkSelection.size;
+  const confirmed = await confirmDialog({
+    title: 'Excluir selecionados',
+    message: `Excluir ${n} imóvel${n !== 1 ? 'is' : ''} selecionado${n !== 1 ? 's' : ''}? Essa ação não pode ser desfeita.`,
+    confirmText: 'Excluir'
+  });
+  if (!confirmed) return;
+  const idsToRemove = new Set(state.bulkSelection);
+  if (state.editingId && idsToRemove.has(state.editingId)) closeAndResetForm();
+  state.items = state.items.filter((item) => !idsToRemove.has(item.id));
+  state.bulkSelection.clear();
+  state.bulkMode = false;
+  await persistItems();
+  render();
+  showToast(`${n} imóvel${n !== 1 ? 'is' : ''} excluído${n !== 1 ? 's' : ''}.`, 'success');
+}
+
+async function bulkChangeStatus(newStatus) {
+  if (!state.bulkSelection.size) return;
+  const now = new Date().toISOString();
+  state.items = state.items.map((item) => {
+    if (!state.bulkSelection.has(item.id) || item.status === newStatus) return item;
+    const history = [{
+      type: 'status_update',
+      label: `Status alterado em massa de ${statusLabel(item.status)} para ${statusLabel(newStatus)}`,
+      at: now
+    }, ...(item.history || [])];
+    return { ...item, status: newStatus, updatedAt: now, history };
+  });
+  state.bulkSelection.clear();
+  state.bulkMode = false;
+  await persistItems();
+  render();
+}
+
+function bulkExportCsv() {
+  if (!state.bulkSelection.size) return;
+  const selected = state.items.filter((item) => state.bulkSelection.has(item.id));
+  const blob = itemsToCsvBlob(selected);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `radar-selecionados-${todayISO()}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ══════════════════════════════════════════════════════════════
+//  PRICE CHART MODAL
+// ══════════════════════════════════════════════════════════════
+
+function buildItemPriceTimeline(item) {
+  const points = [];
+  const startDate = item.createdAt || item.recordDate;
+  if (startDate) {
+    points.push({ at: startDate, price: Number(item.priceInitial || item.priceCurrent) });
+  }
+  const updates = (item.history || []).filter((h) => h.type === 'price_update' && h.at && h.newPrice);
+  for (const h of [...updates].reverse()) {
+    points.push({ at: h.at, price: Number(h.newPrice) });
+  }
+  if (points.length === 0 || points[points.length - 1]?.price !== Number(item.priceCurrent)) {
+    points.push({ at: item.updatedAt || new Date().toISOString(), price: Number(item.priceCurrent) });
+  }
+  return points.filter((p) => p.price > 0).sort((a, b) => a.at.localeCompare(b.at));
+}
+
+function openChartModal(group) {
+  const modal = document.getElementById('chart-modal');
+  const title = document.getElementById('chart-modal-title');
+  const body = document.getElementById('chart-modal-body');
+  if (!modal || !body) return;
+
+  title.textContent = `Evolução de preços — ${group.title}`;
+  body.innerHTML = '';
+
+  const items = state.items.filter(
+    (item) => normalizeGroupKey(item.groupKey) === group.key && Number(item.priceCurrent) > 0
+  );
+
+  if (!items.length) {
+    body.innerHTML = '<p style="color:var(--muted);font-size:12px;text-align:center;padding:20px">Nenhum item com preço neste conjunto.</p>';
+    modal.classList.remove('hidden');
+    return;
+  }
+
+  const timelines = items.map((item) => ({ item, points: buildItemPriceTimeline(item) }));
+  const allPoints = timelines.flatMap((t) => t.points);
+  const allPrices = allPoints.map((p) => p.price);
+  const allTimes = allPoints.map((p) => new Date(p.at).getTime());
+
+  const minTime = Math.min(...allTimes);
+  const maxTime = Math.max(...allTimes);
+  const minPrice = Math.min(...allPrices);
+  const maxPrice = Math.max(...allPrices);
+  const priceRange = maxPrice - minPrice || 1;
+  const timeRange = maxTime - minTime || 1;
+
+  const W = 340, H = 180, PAD = { t: 12, r: 12, b: 28, l: 10 };
+  const cW = W - PAD.l - PAD.r;
+  const cH = H - PAD.t - PAD.b;
+
+  const toX = (t) => PAD.l + ((new Date(t).getTime() - minTime) / timeRange) * cW;
+  const toY = (p) => PAD.t + cH - ((p - minPrice) / priceRange) * cH;
+
+  const COLORS = ['#818cf8', '#fb923c', '#34d399', '#f87171', '#a78bfa', '#38bdf8', '#fbbf24', '#4ade80'];
+
+  const svgParts = [`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`];
+
+  // Grid lines
+  for (let i = 0; i <= 4; i++) {
+    const y = PAD.t + (cH / 4) * i;
+    const price = maxPrice - (priceRange / 4) * i;
+    svgParts.push(`<line x1="${PAD.l}" y1="${y}" x2="${W - PAD.r}" y2="${y}" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>`);
+    if (i === 0 || i === 2 || i === 4) {
+      svgParts.push(`<text x="${PAD.l}" y="${y - 2}" fill="rgba(120,140,180,0.8)" font-size="8">${formatCurrencyShort(price)}</text>`);
+    }
+  }
+
+  // Item lines
+  timelines.forEach(({ item, points }, idx) => {
+    if (points.length < 1) return;
+    const color = COLORS[idx % COLORS.length];
+    const pts = points.map((p) => `${toX(p.at).toFixed(1)},${toY(p.price).toFixed(1)}`).join(' ');
+    if (points.length > 1) {
+      svgParts.push(`<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linejoin="round"/>`);
+    }
+    // Dots
+    for (const p of points) {
+      svgParts.push(`<circle cx="${toX(p.at).toFixed(1)}" cy="${toY(p.price).toFixed(1)}" r="3" fill="${color}" stroke="rgba(0,0,0,0.5)" stroke-width="1"/>`);
+    }
+  });
+
+  // X axis dates
+  const dateStep = timeRange / 3;
+  for (let i = 0; i <= 3; i++) {
+    const t = minTime + dateStep * i;
+    const x = PAD.l + (dateStep * i / timeRange) * cW;
+    const label = new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+    svgParts.push(`<text x="${x}" y="${H - 6}" fill="rgba(120,140,180,0.8)" font-size="8" text-anchor="middle">${label}</text>`);
+  }
+
+  svgParts.push('</svg>');
+
+  const svgEl = document.createElement('div');
+  svgEl.className = 'chart-svg-wrap';
+  svgEl.innerHTML = svgParts.join('');
+  body.appendChild(svgEl);
+
+  // Legend
+  const legend = document.createElement('div');
+  legend.className = 'chart-legend';
+  timelines.forEach(({ item }, idx) => {
+    const color = COLORS[idx % COLORS.length];
+    const span = document.createElement('span');
+    span.className = 'chart-legend-item';
+    span.innerHTML = `<span class="chart-legend-dot" style="background:${color}"></span>${item.title.slice(0, 28)}`;
+    legend.appendChild(span);
+  });
+  body.appendChild(legend);
+
+  modal.classList.remove('hidden');
+}
+
+function formatCurrencyShort(value) {
+  const n = Number(value || 0);
+  if (n >= 1000000) return `R$${(n / 1000000).toFixed(1)}M`;
+  if (n >= 1000) return `R$${(n / 1000).toFixed(0)}K`;
+  return `R$${n.toFixed(0)}`;
+}
+
 function exportJson() {
   const payload = {
     exportedAt: new Date().toISOString(),
@@ -820,6 +1800,44 @@ function exportJson() {
   URL.revokeObjectURL(url);
 }
 
+// Retorna a data ISO mais antiga entre duas (compara lexicograficamente — válido para
+// 'YYYY-MM-DD' e ISO completo). Preserva os "dias no radar" ao mesclar.
+function earliestISO(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return String(a) <= String(b) ? a : b;
+}
+
+// Une dois históricos removendo duplicatas (mesma data+tipo+rótulo), do mais novo ao mais antigo.
+function mergeHistories(a = [], b = []) {
+  const seen = new Set();
+  const out = [];
+  for (const entry of [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]) {
+    const key = `${entry?.at || ''}|${entry?.type || ''}|${entry?.label || ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(entry);
+  }
+  out.sort((x, y) => String(y?.at || '').localeCompare(String(x?.at || '')));
+  return out;
+}
+
+// Mescla um item existente com o importado: datas pegam a mais antiga; os demais
+// campos vêm de quem tem updatedAt mais recente; histórico é unido.
+function mergeImportedItem(existing, incoming) {
+  const incomingNewer = String(incoming.updatedAt || '') > String(existing.updatedAt || '');
+  const base = incomingNewer ? incoming : existing;
+  return normalizeItem({
+    ...base,
+    id: existing.id,
+    recordDate: earliestISO(existing.recordDate, incoming.recordDate),
+    createdAt: earliestISO(existing.createdAt, incoming.createdAt),
+    priceInitial: existing.priceInitial || incoming.priceInitial || base.priceInitial,
+    updatedAt: incomingNewer ? incoming.updatedAt : existing.updatedAt,
+    history: mergeHistories(existing.history, incoming.history)
+  });
+}
+
 async function importJson(event) {
   const file = event.target.files?.[0];
   if (!file) return;
@@ -831,24 +1849,57 @@ async function importJson(event) {
     const importedCatalog = Array.isArray(parsed.groupCatalog) ? parsed.groupCatalog : [];
 
     if (!importedItems.length) {
-      alert('O JSON não contém itens válidos.');
+      showToast('O JSON não contém itens válidos.', 'error');
       return;
     }
 
-    const confirmed = confirm(`Importar ${importedItems.length} itens e substituir a base atual?`);
+    const confirmed = await confirmDialog({
+      title: 'Importar backup',
+      message: `Importar ${importedItems.length} itens e mesclar com a base atual? Imóveis com o mesmo link serão atualizados (sem zerar os dias) e os novos serão adicionados. Nada da base atual é apagado.`,
+      confirmText: 'Importar e mesclar'
+    });
     if (!confirmed) return;
 
-    state.items = importedItems;
-    state.groupCatalog = mergeGroupCatalog(importedCatalog, importedItems.map((item) => item.groupKey));
+    // Mescla por URL (e por id como fallback para itens sem link).
+    const merged = [...state.items];
+    let added = 0;
+    let updated = 0;
+    for (const incoming of importedItems) {
+      let idx = -1;
+      if (normalizeStoredUrl(incoming.url)) {
+        idx = merged.findIndex((item) => sameComparableUrl(item.url, incoming.url));
+      }
+      if (idx < 0 && incoming.id) {
+        idx = merged.findIndex((item) => item.id === incoming.id);
+      }
+      if (idx >= 0) {
+        merged[idx] = mergeImportedItem(merged[idx], incoming);
+        updated++;
+      } else {
+        merged.push(incoming);
+        added++;
+      }
+    }
+
+    state.items = merged;
+    state.groupCatalog = mergeGroupCatalog(
+      [...state.groupCatalog, ...importedCatalog],
+      merged.map((item) => item.groupKey)
+    );
+    state.listFilterGroupKey = null;
+    state.searchQuery = '';
+    const listSearchEl = document.getElementById('list-search');
+    if (listSearchEl) listSearchEl.value = '';
+    document.getElementById('list-search-clear')?.classList.add('hidden');
     populateGroupOptions();
     closeAndResetForm();
     await persistItems();
     resetPagination();
     render();
-    alert('Importação concluída.');
+    showToast(`Importação concluída: ${added} novo(s), ${updated} atualizado(s).`, 'success');
   } catch (error) {
     console.error(error);
-    alert('Falha ao importar JSON.');
+    showToast('Falha ao importar JSON.', 'error');
   } finally {
     event.target.value = '';
   }
@@ -856,11 +1907,20 @@ async function importJson(event) {
 
 async function clearAll() {
   if (!state.items.length) return;
-  const confirmed = confirm('Apagar todos os imóveis da base local?');
+  const confirmed = await confirmDialog({
+    title: 'Apagar tudo',
+    message: 'Apagar TODOS os imóveis da base local? Essa ação não pode ser desfeita. Exporte um backup antes, se necessário.',
+    confirmText: 'Apagar tudo'
+  });
   if (!confirmed) return;
 
   state.items = [];
   state.groupCatalog = [];
+  state.listFilterGroupKey = null;
+  state.searchQuery = '';
+  const listSearch = document.getElementById('list-search');
+  if (listSearch) listSearch.value = '';
+  document.getElementById('list-search-clear')?.classList.add('hidden');
   populateGroupOptions();
   closeAndResetForm();
   await persistItems();
@@ -877,6 +1937,22 @@ function bindCaptureListeners() {
         openDraftInForm(changes[PENDING_CAPTURE_KEY].newValue);
       } else if (changes[CAPTURE_DRAFT_KEY]?.newValue) {
         openDraftInForm(changes[CAPTURE_DRAFT_KEY].newValue);
+      }
+
+      // Captura em massa (qualquer portal) terminou → recarrega a lista e avisa
+      if (changes.radarBulkJob) {
+        const job = changes.radarBulkJob.newValue;
+        if (job && job.active === false) {
+          loadItems().then(() => {
+            populateGroupOptions();
+            render();
+            updatePlanLimitBar();
+            const total = (job.captured || 0) + (job.updated || 0);
+            if (total > 0) {
+              showToast(`Captura em massa: ${total} imóve${total === 1 ? 'l' : 'is'} em "${job.groupKey}".`, 'success');
+            }
+          });
+        }
       }
     });
   }
@@ -911,9 +1987,12 @@ function openDraftInForm(rawDraft) {
   els.fields.location.value = merged.location || '';
   els.fields.tagline.value = merged.tagline || '';
   els.fields.notes.value = merged.notes || '';
+  if (els.fields.area) els.fields.area.value = merged.area || '';
+  if (els.fields.condoName) els.fields.condoName.value = merged.condoName || '';
   els.formTitle.textContent = existing ? 'Revisar imóvel capturado' : 'Novo imóvel capturado';
-  els.saveBtn.textContent = existing ? 'Salvar alterações' : 'Salvar imóvel';
+  els.saveBtn.textContent = existing ? 'Salvar alterações' : 'Salvar';
   els.cancelEdit.classList.toggle('hidden', !existing);
+  els.formPanel.classList.toggle('is-editing', Boolean(existing));
   toggleFormPanel(true);
 }
 
@@ -937,8 +2016,8 @@ function inferGroupFromDraft(item) {
   if (!title) return '';
 
   const directPatterns = [
-    /(condom[ií]nio|cond\.?|residencial|edif[ií]cio|ed\.?|villagio|village|reserva|parque)\s+([a-z0-9áàâãéêíóôõúç'’\-]+(?:\s+[a-z0-9áàâãéêíóôõúç'’\-]+){0,5})/i,
-    /(?:apartamento|apto|casa|sobrado|cobertura|terreno|im[oó]vel|sala|flat|kitnet)\s+(?:no|na|em)\s+([a-z0-9áàâãéêíóôõúç'’\-]+(?:\s+[a-z0-9áàâãéêíóôõúç'’\-]+){0,5})/i
+    /\b(condom[ií]nio|cond\.?|residencial|edif[ií]cio|ed\.?|villagio|village|reserva|parque)\s+([a-z0-9áàâãéêíóôõúç'’\-]+(?:\s+[a-z0-9áàâãéêíóôõúç'’\-]+){0,5})/i,
+    /\b(?:apartamento|apto|casa|sobrado|cobertura|terreno|im[oó]vel|sala|flat|kitnet)\s+(?:no|na|em)\s+([a-z0-9áàâãéêíóôõúç'’\-]+(?:\s+[a-z0-9áàâãéêíóôõúç'’\-]+){0,5})/i
   ];
 
   for (const pattern of directPatterns) {
@@ -964,20 +2043,21 @@ function inferGroupFromDraft(item) {
 function formatGroupCandidate(rawValue, title = '') {
   const value = sanitizeGroupLabel(rawValue)
     .replace(/^(condom[ií]nio|cond\.?|residencial|edif[ií]cio|ed\.?|apartamento|apto|casa|sobrado|im[oó]vel|terreno|sala|flat|kitnet)\s+/i, '')
-    .replace(/(completo|mobiliado|pronto|novo|reformado|andar\s+alto|andar\s+baixo|sol\s+da\s+manha|sol\s+da\s+tarde)/gi, '')
+    .replace(/\b(completo|mobiliado|pronto|novo|reformado|andar\s+alto|andar\s+baixo|sol\s+da\s+manha|sol\s+da\s+tarde)\b/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
 
   if (!value || value.length < 4) return '';
   if (isGenericGroupCandidate(value, title)) return '';
-  return value.replace(/\w/g, (char) => char.toUpperCase());
+  // Maiúscula no início de cada palavra (usar borda de palavra do regex quebraria acentos: "Itália" viraria "ItáLia")
+  return value.replace(/(^|\s)(\S)/g, (_, space, char) => space + char.toUpperCase());
 }
 
 function isGenericGroupCandidate(value, context = '') {
   const pure = String(value || '').toLowerCase().trim();
   if (!pure) return true;
   if (['cuiaba', 'cuiabá', 'mt', 'mato grosso', 'apartamento', 'apto', 'casa', 'sobrado', 'terreno', 'imovel', 'imóvel'].includes(pure)) return true;
-  if (/centro|bairro|regiao|região|quadra|rua|avenida|av\.?|jardim/i.test(pure)) return true;
+  if (/\b(centro|bairro|regiao|região|quadra|rua|avenida|av\.?|jardim)\b/i.test(pure)) return true;
   return false;
 }
 
@@ -1064,6 +2144,12 @@ function mergeGroupCatalog(existingEntries = [], incomingValues = []) {
     if (!normalized) continue;
     if (!bucket.has(normalized.key)) {
       bucket.set(normalized.key, normalized);
+    } else {
+      // Preserve notes from existing entry when merging from string values
+      const existing = bucket.get(normalized.key);
+      if (!existing.notes && normalized.notes) {
+        bucket.set(normalized.key, { ...existing, notes: normalized.notes });
+      }
     }
   }
 
@@ -1084,7 +2170,8 @@ function normalizeCatalogEntry(entry) {
 
   return {
     key: normalizeGroupKey(label),
-    label
+    label,
+    notes: typeof entry?.notes === 'string' ? entry.notes : ''
   };
 }
 
@@ -1120,6 +2207,157 @@ function sameComparableUrl(left, right) {
 
 function getComparableItems(items) {
   return items.filter((item) => ACTIVE_FOR_ANALYSIS.has(item.status) && Number(item.priceCurrent));
+}
+
+// ══════════════════════════════════════════════════════════════
+//  DEDUPLICAÇÃO — mesmo imóvel anunciado por imobiliárias diferentes
+// ══════════════════════════════════════════════════════════════
+
+function normalizeText(value) {
+  return String(value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Máximo de anúncios num cluster de duplicados. Acima disso é quase certo que
+// são imóveis DIFERENTES com a mesma planta (condomínio padronizado) → não consolida.
+const MAX_DUP_CLUSTER = 4;
+
+// Palavras genéricas de título que não distinguem uma unidade de outra.
+const TITLE_STOPWORDS = new Set([
+  'casa', 'casas', 'apartamento', 'apartamentos', 'apto', 'aptos', 'sobrado', 'sobrados',
+  'cobertura', 'terreno', 'lote', 'imovel', 'imoveis', 'venda', 'vende', 'vendo', 'compra',
+  'aluguel', 'alugue', 'locacao', 'oportunidade', 'lindo', 'linda', 'lindissima', 'otimo',
+  'otima', 'excelente', 'novo', 'nova', 'condominio', 'condominios', 'cond', 'residencial',
+  'no', 'na', 'em', 'de', 'da', 'do', 'com', 'para', 'mt', 'cuiaba', 'varzea', 'grande'
+]);
+
+/** Extrai um número associado a uma unidade (ex.: "3 quartos") de um texto normalizado. */
+function parseAttr(normalized, pattern) {
+  const match = normalized.match(pattern);
+  return match ? Number(match[1]) : 0;
+}
+
+/** Chave do condomínio/bairro de um imóvel (usa o conjunto, senão a localização). */
+function propertyCondoKey(item) {
+  return normalizeGroupKey(item.groupKey) || normalizeText(item.location);
+}
+
+/** Conjunto de palavras distintivas do título (sem genéricas nem nome do condomínio). */
+function titleTokens(item, condoKey) {
+  const condoWords = new Set(condoKey.split(' ').filter(Boolean));
+  return new Set(
+    normalizeText(item.title).split(' ')
+      .filter((t) => t.length >= 3 && !TITLE_STOPWORDS.has(t) && !condoWords.has(t))
+  );
+}
+
+function jaccard(a, b) {
+  if (!a.size || !b.size) return 0;
+  let inter = 0;
+  for (const t of a) if (b.has(t)) inter++;
+  return inter / (a.size + b.size - inter);
+}
+
+/** Pré-computa a assinatura física do imóvel (uma vez por item). */
+function buildPropertySignature(item) {
+  const details = normalizeText(`${item.typology || ''} ${item.notes || ''}`);
+  const condoKey = propertyCondoKey(item);
+  return {
+    condoKey,
+    area: Number(item.area) || 0,
+    rooms: parseAttr(details, /(\d+)\s*(?:quartos?|qtos?|dorm)/),
+    baths: parseAttr(details, /(\d+)\s*banheiros?/),
+    parking: parseAttr(details, /(\d+)\s*vagas?/),
+    price: Number(item.priceCurrent) || 0,
+    tokens: titleTokens(item, condoKey)
+  };
+}
+
+/**
+ * Decide se dois anúncios são o MESMO imóvel (repost por imobiliárias diferentes).
+ * Critério estrito (prioriza precisão): mesmos atributos físicos + preço quase idêntico
+ * + título muito parecido. Em condomínio padronizado, unidades distintas têm a mesma
+ * planta, então só preço+título quase iguais indicam mesma unidade.
+ */
+function signaturesMatch(a, b) {
+  // Atributos físicos precisam ser conhecidos e iguais
+  if (!(a.area > 0 && b.area > 0) || Math.abs(a.area - b.area) > 1) return false;
+  if (!(a.rooms && b.rooms) || a.rooms !== b.rooms) return false;
+  if (a.baths && b.baths && a.baths !== b.baths) return false;
+  if (a.parking && b.parking && a.parking !== b.parking) return false;
+
+  if (!(a.price && b.price)) return false;
+  const priceDiff = Math.abs(a.price - b.price) / Math.max(a.price, b.price);
+  if (priceDiff > 0.02) return false;
+
+  // Exatamente iguais (mesmo m² + valor praticamente idêntico) → duplicado, mesmo sem título igual
+  if (priceDiff <= 0.005) return true;
+
+  // Caso contrário (preço só próximo), exige título distintivo muito parecido
+  return jaccard(a.tokens, b.tokens) >= 0.6;
+}
+
+/**
+ * Agrupa os imóveis em clusters de "mesmo imóvel" (union-find por condomínio).
+ * Clusters grandes demais (> MAX_DUP_CLUSTER) são dissolvidos — provável falso
+ * positivo de plantas idênticas. Retorna Map: itemId -> { clusterId, size }.
+ */
+function buildDuplicateIndex(items) {
+  const byCondo = new Map();
+  for (const item of items) {
+    const sig = buildPropertySignature(item);
+    const key = sig.condoKey || `__id_${item.id}`;
+    if (!byCondo.has(key)) byCondo.set(key, []);
+    byCondo.get(key).push({ item, sig });
+  }
+
+  const index = new Map();
+  let clusterSeq = 0;
+
+  for (const group of byCondo.values()) {
+    const parent = group.map((_, i) => i);
+    const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+    const union = (x, y) => { parent[find(x)] = find(y); };
+
+    for (let i = 0; i < group.length; i++) {
+      for (let j = i + 1; j < group.length; j++) {
+        if (signaturesMatch(group[i].sig, group[j].sig)) union(i, j);
+      }
+    }
+
+    const clusters = new Map();
+    group.forEach((entry, i) => {
+      const root = find(i);
+      if (!clusters.has(root)) clusters.set(root, []);
+      clusters.get(root).push(entry.item);
+    });
+
+    for (const members of clusters.values()) {
+      // Trava de segurança: cluster grande demais = plantas iguais, não duplicata
+      if (members.length > MAX_DUP_CLUSTER) continue;
+      const clusterId = `dup-${clusterSeq++}`;
+      members.forEach((item) => index.set(item.id, { clusterId, size: members.length }));
+    }
+  }
+
+  return index;
+}
+
+/** Retorna um valor representativo por cluster (mediana), para não contar duplicados 2x. */
+function dedupeComparableValues(items, dupIndex) {
+  const clusters = new Map();
+  for (const item of items) {
+    const price = Number(item.priceCurrent);
+    if (!price) continue;
+    const clusterId = dupIndex?.get(item.id)?.clusterId || item.id;
+    if (!clusters.has(clusterId)) clusters.set(clusterId, []);
+    clusters.get(clusterId).push(price);
+  }
+  return [...clusters.values()].map((prices) => percentile(prices, 0.5)).filter(Boolean);
 }
 
 function percentile(values, ratio) {
@@ -1171,4 +2409,485 @@ function portalLabel(portal) {
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10);
+}
+
+// ══════════════════════════════════════════════════════════════
+//  UI FEEDBACK — toasts e modal de confirmação (sem alert/confirm)
+// ══════════════════════════════════════════════════════════════
+
+/**
+ * Exibe um toast temporário.
+ * @param {string} message
+ * @param {'success'|'error'|'info'} tone
+ */
+function showToast(message, tone = 'info') {
+  const container = document.getElementById('toast-container');
+  if (!container) { console.log('[toast]', message); return; }
+  const toast = document.createElement('div');
+  toast.className = `toast toast--${tone}`;
+  const icon = tone === 'success' ? '✓' : tone === 'error' ? '⚠' : 'ℹ';
+  toast.innerHTML = `<span class="toast__icon">${icon}</span><span class="toast__msg"></span>`;
+  toast.querySelector('.toast__msg').textContent = message;
+  container.appendChild(toast);
+  requestAnimationFrame(() => toast.classList.add('is-visible'));
+  setTimeout(() => {
+    toast.classList.remove('is-visible');
+    setTimeout(() => toast.remove(), 250);
+  }, 3200);
+}
+
+/**
+ * Modal de confirmação que substitui window.confirm().
+ * @returns {Promise<boolean>}
+ */
+function confirmDialog({ title = 'Confirmar ação', message = '', confirmText = 'Confirmar', cancelText = 'Cancelar', tone = 'danger' } = {}) {
+  return new Promise((resolve) => {
+    const modal = document.getElementById('confirm-modal');
+    if (!modal) { resolve(window.confirm(message)); return; }
+
+    const titleEl = document.getElementById('confirm-modal-title');
+    const msgEl = document.getElementById('confirm-modal-msg');
+    const okBtn = document.getElementById('confirm-modal-ok');
+    const cancelBtn = document.getElementById('confirm-modal-cancel');
+
+    titleEl.textContent = title;
+    msgEl.textContent = message;
+    okBtn.textContent = confirmText;
+    cancelBtn.textContent = cancelText;
+    okBtn.className = tone === 'danger' ? 'danger-btn' : 'primary-btn';
+
+    const cleanup = (result) => {
+      modal.classList.add('hidden');
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      modal.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKey);
+      resolve(result);
+    };
+    const onOk = () => cleanup(true);
+    const onCancel = () => cleanup(false);
+    const onBackdrop = (e) => { if (e.target === modal) cleanup(false); };
+    const onKey = (e) => { if (e.key === 'Escape') cleanup(false); };
+
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    modal.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKey);
+
+    modal.classList.remove('hidden');
+    requestAnimationFrame(() => okBtn.focus());
+  });
+}
+
+// ── Export PDF ────────────────────────────────────────────────
+async function toggleExportPanel() {
+  const isHidden = els.exportPanel.classList.contains('hidden');
+  if (isHidden) {
+    populateExportGroups();
+    await loadReportConfigIntoForm();
+    els.exportPanel.classList.remove('hidden');
+    els.exportPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else {
+    closeExportPanel();
+  }
+}
+
+async function loadReportConfigIntoForm() {
+  const result = await chrome.storage.local.get('reportConfig');
+  const cfg = result.reportConfig || {};
+  const titleEl   = document.querySelector('#export-title');
+  const clientEl  = document.querySelector('#export-client');
+  const analystEl = document.querySelector('#export-analyst');
+  const deprEl    = document.querySelector('#export-depreciation');
+  const sinapiEl  = document.querySelector('#export-sinapi');
+  const landEl    = document.querySelector('#export-land');
+  if (titleEl   && cfg.reportTitle)              titleEl.value   = cfg.reportTitle;
+  if (clientEl  && cfg.clientName)               clientEl.value  = cfg.clientName;
+  if (analystEl && cfg.analystName)              analystEl.value = cfg.analystName;
+  if (deprEl    && cfg.depreciationRate != null) deprEl.value    = cfg.depreciationRate;
+  if (sinapiEl  && cfg.sinapiSqm)                sinapiEl.value  = cfg.sinapiSqm;
+  if (landEl    && cfg.landSqm)                  landEl.value    = cfg.landSqm;
+}
+
+function closeExportPanel() {
+  els.exportPanel.classList.add('hidden');
+}
+
+// Trocar o conjunto clicado com o painel de PDF aberto atualiza a lista do painel
+function refreshExportGroupsIfOpen() {
+  if (!els.exportPanel.classList.contains('hidden')) populateExportGroups();
+}
+
+function populateExportGroups() {
+  // Conjunto clicado na lista → só ele (já marcado). "Todos" → todos para escolher.
+  // Os demais filtros (status, busca, preço…) não entram: o relatório usa o conjunto inteiro.
+  const focusedKey = state.listFilterGroupKey;
+  const source = focusedKey !== null
+    ? state.items.filter((item) => normalizeGroupKey(item.groupKey) === focusedKey)
+    : state.items;
+  const groups = buildGroupMetrics(source);
+  // Conjunto específico: não mistura imóveis sem conjunto no relatório
+  els.exportUngrouped.checked = focusedKey === null;
+  els.exportGroupList.innerHTML = '';
+
+  if (!groups.length) {
+    els.exportGroupList.innerHTML = '<p style="color:var(--muted);font-size:11px;padding:6px 2px">Nenhum conjunto comparável cadastrado.</p>';
+    return;
+  }
+
+  for (const group of groups) {
+    const label = document.createElement('label');
+    label.className = 'export-group-item';
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = focusedKey !== null;
+    cb.value = group.key;
+
+    const name = document.createElement('span');
+    name.className = 'export-group-item__name';
+    name.textContent = group.title;
+
+    const count = document.createElement('span');
+    count.className = 'export-group-item__count';
+    count.textContent = `${group.count} imóve${group.count === 1 ? 'l' : 'is'}`;
+
+    label.append(cb, name, count);
+    els.exportGroupList.appendChild(label);
+  }
+}
+
+async function generateReport() {
+  const checkboxes   = [...els.exportGroupList.querySelectorAll('input[type="checkbox"]')];
+  const selectedKeys = checkboxes.filter((cb) => cb.checked).map((cb) => cb.value);
+  const hasGroups    = checkboxes.length > 0;
+
+  if (hasGroups && selectedKeys.length === 0 && !els.exportUngrouped.checked) {
+    showToast('Selecione ao menos um conjunto ou marque "Incluir imóveis sem conjunto".', 'error');
+    return;
+  }
+
+  const config = {
+    groupKeys:        hasGroups ? selectedKeys : 'all',
+    includeUngrouped: els.exportUngrouped.checked,
+    reportTitle:      document.querySelector('#export-title').value.trim() || '',
+    clientName:       document.querySelector('#export-client').value.trim() || '',
+    analystName:      document.querySelector('#export-analyst').value.trim() || '',
+    generatedAt:        new Date().toISOString(),
+    userPlan:           authState.plan || 'free',
+    depreciationRate:   Math.min(30, Math.max(0, Number(document.querySelector('#export-depreciation').value) || 0)),
+    sinapiSqm:          Math.max(0, Number(document.querySelector('#export-sinapi')?.value) || 0),
+    landSqm:            Math.max(0, Number(document.querySelector('#export-land')?.value) || 0),
+  };
+
+  await chrome.storage.local.set({ reportConfig: config });
+  // window.open() não funciona de forma confiável a partir do side panel (MV3);
+  // chrome.tabs.create abre a aba do relatório corretamente.
+  await chrome.tabs.create({ url: chrome.runtime.getURL('report/index.html') });
+}
+
+function daysSince(dateISO) {
+  if (!dateISO) return null;
+  const start = new Date(`${dateISO}T00:00:00`);
+  if (Number.isNaN(start.getTime())) return null;
+  const diff = Date.now() - start.getTime();
+  return Math.max(0, Math.floor(diff / 86400000));
+}
+
+function closeAllPanels() {
+  els.exportPanel?.classList.add('hidden');
+  document.getElementById('selection-panel')?.classList.add('hidden');
+  els.tutorialPanel?.classList.add('hidden');
+  document.getElementById('settings-panel')?.classList.add('hidden');
+  document.getElementById('admin-panel')?.classList.add('hidden');
+}
+
+// ══════════════════════════════════════════════════════════════
+//  SETTINGS — Marca do relatório (Premium)
+// ══════════════════════════════════════════════════════════════
+
+function bindSettingsEvents() {
+  document.getElementById('close-settings')?.addEventListener('click', closeSettingsPanel);
+
+  document.getElementById('settings-logo-input')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 300 * 1024) { showToast('A imagem deve ter no máximo 300 KB.', 'error'); return; }
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const b64 = ev.target.result;
+      document.getElementById('settings-logo-img').src = b64;
+      document.getElementById('settings-logo-img').classList.remove('hidden');
+      document.getElementById('settings-logo-placeholder').classList.add('hidden');
+      document.getElementById('settings-logo-remove').classList.remove('hidden');
+    };
+    reader.readAsDataURL(file);
+  });
+
+  document.getElementById('settings-logo-remove')?.addEventListener('click', () => {
+    document.getElementById('settings-logo-img').src = '';
+    document.getElementById('settings-logo-img').classList.add('hidden');
+    document.getElementById('settings-logo-placeholder').classList.remove('hidden');
+    document.getElementById('settings-logo-remove').classList.add('hidden');
+    document.getElementById('settings-logo-input').value = '';
+  });
+
+  document.getElementById('settings-save')?.addEventListener('click', saveSettings);
+  document.getElementById('settings-clear')?.addEventListener('click', clearSettings);
+}
+
+async function toggleSettingsPanel() {
+  const panel = document.getElementById('settings-panel');
+  const isOpen = !panel.classList.contains('hidden');
+  closeAllPanels();
+  if (!isOpen) {
+    panel.classList.remove('hidden');
+    await loadSettingsIntoForm();
+  }
+}
+
+function closeSettingsPanel() {
+  document.getElementById('settings-panel')?.classList.add('hidden');
+}
+
+async function loadSettingsIntoForm() {
+  const result = await chrome.storage.local.get(BRANDING_KEY);
+  const b = result[BRANDING_KEY] || {};
+  const img = document.getElementById('settings-logo-img');
+  const placeholder = document.getElementById('settings-logo-placeholder');
+  const removeBtn = document.getElementById('settings-logo-remove');
+
+  if (b.logoBase64) {
+    img.src = b.logoBase64;
+    img.classList.remove('hidden');
+    placeholder.classList.add('hidden');
+    removeBtn.classList.remove('hidden');
+  } else {
+    img.src = '';
+    img.classList.add('hidden');
+    placeholder.classList.remove('hidden');
+    removeBtn.classList.add('hidden');
+  }
+  document.getElementById('settings-company-name').value = b.companyName || '';
+}
+
+async function saveSettings() {
+  const logoSrc = document.getElementById('settings-logo-img').src;
+  const companyName = document.getElementById('settings-company-name').value.trim();
+  const branding = {
+    logoBase64:  logoSrc && !logoSrc.endsWith('undefined') ? logoSrc : '',
+    companyName: companyName,
+  };
+  await chrome.storage.local.set({ [BRANDING_KEY]: branding });
+  const btn = document.getElementById('settings-save');
+  const orig = btn.textContent;
+  btn.textContent = 'Salvo ✓';
+  setTimeout(() => { btn.textContent = orig; }, 1800);
+}
+
+async function clearSettings() {
+  const confirmed = await confirmDialog({
+    title: 'Remover marca',
+    message: 'Remover toda a personalização de marca do relatório?',
+    confirmText: 'Remover'
+  });
+  if (!confirmed) return;
+  await chrome.storage.local.remove(BRANDING_KEY);
+  await loadSettingsIntoForm();
+  showToast('Personalização de marca removida.', 'success');
+}
+
+// ══════════════════════════════════════════════════════════════
+//  ADMIN PANEL
+// ══════════════════════════════════════════════════════════════
+
+function bindAdminEvents() {
+  document.getElementById('close-admin')?.addEventListener('click', closeAdminPanel);
+  document.getElementById('admin-search')?.addEventListener('input', (e) => {
+    adminState.page = 1;
+    filterAndRenderAdmin(e.target.value.trim().toLowerCase());
+  });
+  document.getElementById('admin-prev')?.addEventListener('click', () => {
+    if (adminState.page > 1) { adminState.page--; renderAdminPage(); }
+  });
+  document.getElementById('admin-next')?.addEventListener('click', () => {
+    const totalPages = Math.ceil(adminState.filtered.length / adminState.pageSize);
+    if (adminState.page < totalPages) { adminState.page++; renderAdminPage(); }
+  });
+}
+
+async function toggleAdminPanel() {
+  const panel = document.getElementById('admin-panel');
+  const isOpen = !panel.classList.contains('hidden');
+  closeAllPanels();
+  if (!isOpen) {
+    panel.classList.remove('hidden');
+    await loadAdminUsers();
+  }
+}
+
+function closeAdminPanel() {
+  document.getElementById('admin-panel')?.classList.add('hidden');
+}
+
+async function loadAdminUsers() {
+  const listEl = document.getElementById('admin-user-list');
+  listEl.innerHTML = '<p class="admin-loading">Carregando usuários…</p>';
+  try {
+    const users = await adminListUsers(authState.idToken, 300);
+    adminState.allUsers = users;
+    adminState.filtered = users;
+    adminState.page = 1;
+    document.getElementById('admin-search').value = '';
+    renderAdminPage();
+  } catch (err) {
+    listEl.innerHTML = `<p class="admin-loading">Erro: ${err.message}</p>`;
+  }
+}
+
+function filterAndRenderAdmin(query) {
+  if (!query) {
+    adminState.filtered = adminState.allUsers;
+  } else {
+    adminState.filtered = adminState.allUsers.filter((u) =>
+      u.email.toLowerCase().includes(query) || u.displayName.toLowerCase().includes(query)
+    );
+  }
+  renderAdminPage();
+}
+
+function renderAdminPage() {
+  const { filtered, page, pageSize } = adminState;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const start = (page - 1) * pageSize;
+  const slice = filtered.slice(start, start + pageSize);
+
+  document.getElementById('admin-total').textContent = `${filtered.length} usuário${filtered.length !== 1 ? 's' : ''}`;
+  document.getElementById('admin-page-info').textContent = `${page} / ${totalPages}`;
+  document.getElementById('admin-prev').disabled = page <= 1;
+  document.getElementById('admin-next').disabled = page >= totalPages;
+
+  const listEl = document.getElementById('admin-user-list');
+  if (slice.length === 0) {
+    listEl.innerHTML = '<p class="admin-loading">Nenhum usuário encontrado.</p>';
+    return;
+  }
+
+  listEl.innerHTML = '';
+  for (const user of slice) {
+    const card = document.createElement('div');
+    card.className = 'admin-user-card';
+
+    const isPremium = user.plan === 'premium';
+    const createdDate = user.createdAt ? new Date(user.createdAt).toLocaleDateString('pt-BR') : '—';
+    const lastDate = user.lastSeenAt ? new Date(user.lastSeenAt).toLocaleDateString('pt-BR') : '—';
+
+    card.innerHTML = `
+      <div class="admin-user-card__info">
+        <div class="admin-user-card__name">
+          ${esc(user.displayName || 'Sem nome')}
+          ${user.role === 'admin' ? '<span class="admin-role-badge">ADMIN</span>' : ''}
+        </div>
+        <div class="admin-user-card__email">${esc(user.email)}</div>
+        <div class="admin-user-card__date">Criado: ${createdDate} · Último acesso: ${lastDate}</div>
+      </div>
+      <div class="admin-plan-toggle">
+        <button class="admin-plan-btn ${isPremium ? 'admin-plan-btn--premium' : 'admin-plan-btn--free'}"
+                data-uid="${esc(user.uid)}"
+                data-plan="${isPremium ? 'free' : 'premium'}"
+                title="${isPremium ? 'Mudar para Free' : 'Mudar para Premium'}">
+          ${isPremium ? 'PREMIUM' : 'FREE'}
+        </button>
+      </div>
+    `;
+
+    card.querySelector('.admin-plan-btn').addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const targetUid = btn.dataset.uid;
+      const newPlan = btn.dataset.plan;
+      btn.disabled = true;
+      btn.textContent = '…';
+      try {
+        await adminUpdateUserPlan(targetUid, newPlan, authState.idToken);
+        // Atualiza localmente sem recarregar
+        const u = adminState.allUsers.find((x) => x.uid === targetUid);
+        if (u) u.plan = newPlan;
+        filterAndRenderAdmin(document.getElementById('admin-search').value.trim().toLowerCase());
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = newPlan === 'premium' ? 'FREE' : 'PREMIUM';
+        showToast(`Erro: ${err.message}`, 'error');
+      }
+    });
+
+    listEl.appendChild(card);
+  }
+}
+
+function esc(str) {
+  return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// ══════════════════════════════════════════════════════════════
+//  FILTROS DE CAPTAÇÃO
+// ══════════════════════════════════════════════════════════════
+
+
+
+function bindFilterEvents() {
+  const typeSelect = document.getElementById('flt-type');
+  for (const [value, label] of Object.entries(PROPERTY_TYPE_LABELS)) {
+    typeSelect?.add(new Option(label, value));
+  }
+
+  document.getElementById('filters-toggle')?.addEventListener('click', () => {
+    document.getElementById('filters-panel')?.classList.toggle('hidden');
+    syncFiltersUi();
+  });
+
+  for (const id of Object.values(FILTER_INPUTS)) {
+    const input = document.getElementById(id);
+    input?.addEventListener(input.tagName === 'SELECT' ? 'change' : 'input', () => {
+      state.filters = readFilters();
+      resetPagination();
+      render();
+      syncFiltersUi();
+    });
+  }
+
+  document.getElementById('filters-clear')?.addEventListener('click', () => {
+    for (const id of Object.values(FILTER_INPUTS)) {
+      const input = document.getElementById(id);
+      if (input) input.value = input.tagName === 'SELECT' ? input.options[0].value : '';
+    }
+    state.filters = { ...EMPTY_FILTERS };
+    resetPagination();
+    render();
+    syncFiltersUi();
+  });
+}
+
+function readFilters() {
+  const filters = { ...EMPTY_FILTERS };
+  for (const [key, id] of Object.entries(FILTER_INPUTS)) {
+    const raw = document.getElementById(id)?.value ?? '';
+    filters[key] = TEXT_FILTERS.has(key) ? raw.trim() : Math.max(0, Number(raw) || 0);
+  }
+  return filters;
+}
+
+function syncFiltersUi() {
+  const active = Object.keys(EMPTY_FILTERS).filter((key) => state.filters[key]).length;
+  const toggle = document.getElementById('filters-toggle');
+  if (toggle) {
+    toggle.textContent = active ? `Filtros (${active})` : 'Filtros';
+    toggle.classList.toggle('is-active', active > 0);
+  }
+  const summary = document.getElementById('filters-summary');
+  if (summary) {
+    const count = getFilteredItems().length;
+    summary.textContent = active
+      ? `${count} imóve${count === 1 ? 'l encontrado' : 'is encontrados'}`
+      : 'Imóveis sem o dado (ex.: sem m²) saem da lista quando o filtro está ativo.';
+  }
 }

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Laudo de Mercado — Radar de Imóveis</title>
+    <link rel="stylesheet" href="report.css" />
+  </head>
+  <body>
+
+    <!-- Toolbar (visible on screen, hidden on print) -->
+    <div class="toolbar no-print">
+      <div class="toolbar__brand">
+        <img src="../icons/icon-48.png" alt="Radar de Imóveis" class="toolbar__icon" />
+        <span>Radar de Imóveis — Prévia do relatório</span>
+      </div>
+      <div class="toolbar__actions">
+        <button id="btn-print" class="btn-primary">🖨 Imprimir / Salvar PDF</button>
+        <button id="btn-close" class="btn-ghost">Fechar</button>
+      </div>
+    </div>
+
+    <!-- Pages rendered here by report.js — each .print-page = 1 folha A4 retrato -->
+    <div class="report" id="report"></div>
+
+    <script src="report.js" type="module"></script>
+  </body>
+</html>

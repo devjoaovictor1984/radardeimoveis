@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PDF Cliente — Radar de Imóveis</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #dde4ef; }
+    iframe { width: 100%; height: 100%; border: none; display: block; }
+    .error {
+      padding: 40px 24px;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      color: #dc2626;
+      font-size: 1rem;
+      line-height: 1.6;
+    }
+    .error strong { display: block; font-size: 1.15rem; margin-bottom: 8px; }
+    .loading {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      color: #6b7280;
+      font-size: 1rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="loading">Carregando relatório…</div>
+  <script type="module" src="client.js"></script>
+</body>
+</html>

@@ -9,6 +9,15 @@
     return String(node?.textContent || '').replace(/\s+/g, ' ').trim();
   }
 
+  function directText(el) {
+    if (!el) return '';
+    return [...el.childNodes]
+      .filter(n => n.nodeType === 3)
+      .map(n => n.textContent.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join(' ');
+  }
+
   function normalizeUrl(value) {
     const raw = String(value || '').trim();
     if (!raw) return '';
@@ -34,6 +43,12 @@
 
   function todayISO() {
     return new Date().toISOString().slice(0, 10);
+  }
+
+  function parseAreaNum(value) {
+    const match = String(value || '').match(/(\d+[\.,]?\d*)/);
+    if (!match) return 0;
+    return Number(match[1].replace(',', '.')) || 0;
   }
 
   function inferTypology(title = '') {
@@ -67,46 +82,79 @@
   }
 
   function extractCardData(card) {
-    const linkEl = card.querySelector('a[role="link"][href*="vivareal.com.br/imovel/"]');
-    const titleAttr = linkEl?.getAttribute('title') || '';
-    const location = text(card.querySelector('[data-cy="rp-cardProperty-location-txt"]'));
+    // ── URL ───────────────────────────────────────────────────
+    // Viva Real migrou para SPA: o outer <a> não tem href.
+    // Tentamos qualquer link com href dentro do card primeiro.
+    const linkWithHref = card.querySelector('a[href*="/imovel/"]') || card.querySelector('a[href]');
+    const url = normalizeUrl(linkWithHref?.href || linkWithHref?.getAttribute('href') || '');
+
+    // ── Localização ──────────────────────────────────────────
+    const h2El = card.querySelector('[data-cy="rp-cardProperty-location-txt"]');
+    // Descrição do tipo fica no primeiro elemento filho (span/p); bairro/cidade é text node direto.
+    const typeDesc     = text(h2El?.firstElementChild);
+    const neighborhood = directText(h2El) || text(h2El).replace(typeDesc, '').trim();
     const street = text(card.querySelector('[data-cy="rp-cardProperty-street-txt"]'));
-    const priceText = text(card.querySelector('[data-cy="rp-cardProperty-price-txt"] p'));
-    const iptuText = text(card.querySelector('[data-cy="rp-cardProperty-price-txt"] p:nth-of-type(2)'));
-    const highlight = text(card.querySelector('[data-cy="rp-cardProperty-tag-txt"]'));
+
+    // ── Preço ────────────────────────────────────────────────
+    const priceContainer = card.querySelector('[data-cy="rp-cardProperty-price-txt"]');
+    // Preço fica em <p><span class="typo-title-small">R$ 666.650</span></p>
+    const priceText = text(priceContainer?.querySelector('p span.typo-title-small'))
+                   || text(priceContainer?.querySelector('p'))
+                   || text(priceContainer);
+    const iptuText  = text(priceContainer?.querySelector('p:nth-of-type(2)'));
+
+    const highlight  = text(card.querySelector('[data-cy="rp-cardProperty-tag-txt"]'));
     const advertiser = text(card.querySelector('[data-testid="verified-advertiser-icon"]')?.closest('li'));
-    const area = text(card.querySelector('[data-cy="rp-cardProperty-propertyArea-txt"]'));
-    const bedrooms = text(card.querySelector('[data-cy="rp-cardProperty-bedroomQuantity-txt"]'));
+
+    // ── Specs ────────────────────────────────────────────────
+    const area      = text(card.querySelector('[data-cy="rp-cardProperty-propertyArea-txt"]'));
+    const bedrooms  = text(card.querySelector('[data-cy="rp-cardProperty-bedroomQuantity-txt"]'));
     const bathrooms = text(card.querySelector('[data-cy="rp-cardProperty-bathroomQuantity-txt"]'));
-    const parking = text(card.querySelector('[data-cy="rp-cardProperty-parkingSpacesQuantity-txt"]'));
-    const url = normalizeUrl(linkEl?.href || '');
+    const parking   = text(card.querySelector('[data-cy="rp-cardProperty-parkingSpacesQuantity-txt"]'));
 
-    const details = [area, bedrooms, bathrooms, parking].filter(Boolean);
-    const typology = inferTypology(titleAttr) || inferTypology(location);
-    const tagline = [location, street, details.join(' · ')].filter(Boolean).join(' · ').slice(0, 180);
-    const groupKey = inferGroupKey(titleAttr, location, street, advertiser, highlight);
+    const details   = [area, bedrooms, bathrooms, parking].filter(Boolean);
+    const typology  = inferTypology(typeDesc) || inferTypology(neighborhood);
+    const location  = [neighborhood, street].filter(Boolean).join(' · ');
+    const tagline   = [location, details.join(' · ')].filter(Boolean).join(' · ').slice(0, 180);
+    const groupKey  = inferGroupKey(typeDesc, neighborhood, street, advertiser, highlight);
 
-    const notes = [
-      'Capturado automaticamente do card do Viva Real.',
-      advertiser ? `Anunciante: ${advertiser}` : '',
-      highlight ? `Badge: ${highlight}` : '',
-      iptuText ? `Informação adicional: ${iptuText}` : '',
-      details.length ? `Detalhes do card: ${details.join(' | ')}` : ''
-    ].filter(Boolean).join('\n');
+    const priceNum = parseMoney(priceText);
+    const areaNum  = parseAreaNum(area);
+    const firstImg = [...card.querySelectorAll('img')].find((img) => /^https?:/.test(img.currentSrc || img.getAttribute('src') || ''));
+    const imageUrl = firstImg ? (firstImg.currentSrc || firstImg.getAttribute('src')) : '';
+
+    // Título: monta a partir da descrição do tipo + bairro/cidade
+    const title = typeDesc
+      ? `${typeDesc.replace(/\s+em\s*$/i, '').trim()} em ${neighborhood}`.trim()
+      : [typology, location].filter(Boolean).join(' · ')
+      || 'Imóvel capturado do Viva Real';
+
+    const noteLines = ['Viva Real — capturado automaticamente'];
+    if (advertiser) noteLines.push(`Anunciante: ${advertiser}`);
+    if (highlight)  noteLines.push(`Destaque: ${highlight}`);
+    if (iptuText)   noteLines.push(`Info adicional: ${iptuText}`);
+    if (area)       noteLines.push(`Área: ${area}`);
+    if (bedrooms)   noteLines.push(`Quartos: ${bedrooms}`);
+    if (bathrooms)  noteLines.push(`Banheiros: ${bathrooms}`);
+    if (parking)    noteLines.push(`Vagas: ${parking}`);
+    if (priceNum && areaNum) noteLines.push(`Preço/m²: R$ ${Math.round(priceNum / areaNum).toLocaleString('pt-BR')}`);
 
     return {
-      title: titleAttr || [typology, location, street].filter(Boolean).join(' · ') || 'Imóvel capturado do Viva Real',
+      title,
       portal: 'vivareal',
       url,
-      price: parseMoney(priceText),
-      priceCurrent: parseMoney(priceText),
+      price: priceNum,
+      priceCurrent: priceNum,
+      area: areaNum,
       recordDate: todayISO(),
       status: 'active',
       groupKey,
       typology: [typology, ...details].filter(Boolean).join(' · '),
-      location: [location, street].filter(Boolean).join(' · '),
+      location,
       tagline,
-      notes,
+      notes: noteLines.join('\n'),
+      imageUrl,
+      advertiserName: advertiser,
       isManual: false
     };
   }
@@ -203,9 +251,15 @@
     event.stopPropagation();
     event.stopImmediatePropagation();
 
+    // Card deduplicado: agrupa vários anúncios — não tem URL individual
+    if (card.querySelector('[data-cy="listing-card-deduplicated-button"]')) {
+      showToast('Este card mostra múltiplos imóveis. Clique em "Ver os anúncios" e abra cada imóvel para capturar.', 'danger');
+      return;
+    }
+
     const payload = extractCardData(card);
-    if (!payload.url || !payload.title || !payload.priceCurrent) {
-      showToast('Não foi possível capturar título, link e preço desse card do Viva Real.', 'danger');
+    if (!payload.title || !payload.priceCurrent) {
+      showToast('Não foi possível capturar título e preço desse card do Viva Real.', 'danger');
       return;
     }
 
@@ -275,6 +329,43 @@
   function scan() {
     document.querySelectorAll(CARD_SELECTOR).forEach(injectButton);
   }
+
+
+  function nextPageUrl() {
+    try {
+      const url = new URL(location.href);
+      const current = Number(url.searchParams.get('pagina') || '1') || 1;
+      const hasMore = [...document.querySelectorAll('a[href*="pagina="]')].some((a) => {
+        try { return Number(new URL(a.href, location.origin).searchParams.get('pagina')) > current; } catch { return false; }
+      });
+      if (!hasMore) return '';
+      url.searchParams.set('pagina', String(current + 1));
+      return url.toString();
+    } catch {
+      return '';
+    }
+  }
+
+  // Adaptador para a captura em massa compartilhada (content/bulk-capture.js)
+  globalThis.__radarPortal = {
+    portal: 'vivareal',
+    label: 'Viva Real',
+    cardSelector: CARD_SELECTOR,
+    // Card "deduplicado" agrupa vários anúncios e não tem link próprio
+    extract: (card) => (card.querySelector('[data-cy="listing-card-deduplicated-button"]') ? null : extractCardData(card)),
+    isRental: (card) => /\/\s*m[êe]s|aluguel/i.test(text(card.querySelector('[data-cy="rp-cardProperty-price-txt"]'))),
+    nextPageUrl,
+    // Bairro do filtro de localização: /venda/mato-grosso/cuiaba/bairros/quilombo/
+    locationFromUrl: () => decodeURIComponent(location.pathname.match(/\/bairros\/([^/]+)/)?.[1] || ''),
+    priceRangeFromUrl: () => {
+      try {
+        const params = new URL(location.href).searchParams;
+        return { min: Number(params.get('precoMinimo')) || 0, max: Number(params.get('precoMaximo')) || 0 };
+      } catch {
+        return { min: 0, max: 0 };
+      }
+    }
+  };
 
   function boot() {
     ensureStyles();

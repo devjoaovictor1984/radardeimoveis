@@ -13,3 +13,22 @@ Thumbs.db
 
 # Python cache if generated locally
 __pycache__/
+
+# Node
+node_modules/
+package-lock.json
+
+# Segredos / chaves — NUNCA versionar nem incluir no ZIP de produção
+chave-privada.pem
+chave-publica.der
+chave-publica-b64.txt
+client_secret_*.json
+*.pem
+*.crx
+
+# Backend (Cloud Functions)
+functions/node_modules/
+functions/.env
+functions/.env.*
+.firebase/
+firebase-debug.log

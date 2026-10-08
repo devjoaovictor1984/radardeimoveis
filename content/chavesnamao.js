@@ -36,10 +36,30 @@
     return new Date().toISOString().slice(0, 10);
   }
 
+  function parseAreaNum(value) {
+    const match = String(value || '').match(/(\d+[\.,]?\d*)/);
+    if (!match) return 0;
+    return Number(match[1].replace(',', '.')) || 0;
+  }
+
   function inferTypology(title = '') {
     const pure = String(title || '').trim();
     const match = pure.match(/^(.*?)(?:\s+com\s+\d|\s+à\s+(?:venda|alugar)|,\s*\d+m²|,\s*\d+m2| em\s)/i);
     return (match?.[1] || pure.split(',')[0] || '').trim();
+  }
+
+  function buildTypology(title, specs) {
+    const typeMatch = String(title || '').match(/^(apartamento|apto|casa|sobrado|kitnet|stúdio|studio|cobertura|terreno|sala|loja|galpão|sítio|fazenda|chácara)\b/i);
+    const type = typeMatch
+      ? typeMatch[1].charAt(0).toUpperCase() + typeMatch[1].slice(1).toLowerCase()
+      : '';
+    const bedroomMatch = String(specs.bedrooms || '').match(/(\d+)/);
+    const beds = bedroomMatch ? parseInt(bedroomMatch[1], 10) : 0;
+    const bedsLabel = beds > 0 ? `${beds} Quarto${beds !== 1 ? 's' : ''}` : '';
+    if (type && bedsLabel) return `${type} ${bedsLabel}`;
+    if (bedsLabel) return bedsLabel;
+    if (type) return type;
+    return inferTypology(title);
   }
 
   function inferGroupKey(...sources) {
@@ -76,7 +96,7 @@
     };
 
     for (const row of rows) {
-      const label = text(row.getAttribute('title') || row.getAttribute('aria-label') || row);
+      const label = (row.getAttribute('title') || row.getAttribute('aria-label') || '').trim() || text(row);
       if (!label) continue;
       if (!specs.area && /(área|area|m²|m2)/i.test(label)) specs.area = label;
       else if (!specs.bedrooms && /(quarto|quartos)/i.test(label)) specs.bedrooms = label;
@@ -92,36 +112,46 @@
     const title = text(card.querySelector('h2')) || text(linkEl?.getAttribute('title'));
     const addressLines = [...card.querySelectorAll('address p')].map(text).filter(Boolean);
     const visibleAddress = addressLines.filter((line) => !/endere[cç]o indispon[ií]vel/i.test(line));
-    const neighborhoodCity = addressLines.find((line) => /\/MT$/i.test(line) || /,\s*[A-Za-zÀ-ÿ\s]+\/?[A-Z]{2}$/i.test(line)) || addressLines.at(-1) || '';
+    const neighborhoodCity = visibleAddress.find((line) => /\/[A-Z]{2}$/i.test(line) || /,\s*[A-Za-zÀ-ÿ\s]+\/?[A-Z]{2}$/i.test(line)) || visibleAddress.at(-1) || '';
+    const streetLine = visibleAddress.find((line) => line !== neighborhoodCity) || '';
     const priceStrong = text(card.querySelector('[aria-label="Preço"] b'));
     const condoText = text(card.querySelector('[aria-label="Condominio"]'));
     const specs = collectSpecs(card);
     const details = [specs.area, specs.bedrooms, specs.bathrooms, specs.parking].filter(Boolean);
     const url = normalizeUrl(linkEl?.getAttribute('href') || '');
-    const typology = inferTypology(title) || inferTypology(neighborhoodCity);
-    const location = [...visibleAddress, neighborhoodCity].filter(Boolean).join(' · ');
-    const tagline = [location, details.join(' · ')].filter(Boolean).join(' · ').slice(0, 180);
+    const typology = buildTypology(title, specs);
+    const location = neighborhoodCity;
+    const tagline = [streetLine, details.join(' · ')].filter(Boolean).join(' · ').slice(0, 180);
     const groupKey = inferGroupKey(title, ...addressLines, condoText);
 
-    const notes = [
-      'Capturado automaticamente do card do Chaves na Mão.',
-      condoText ? `Condomínio no card: ${condoText}` : '',
-      details.length ? `Detalhes do card: ${details.join(' | ')}` : ''
-    ].filter(Boolean).join('\n');
+    const priceNum = parseMoney(priceStrong);
+    const areaNum = parseAreaNum(specs.area);
+    // O carrossel só monta a <img> quando o card está visível na tela
+    const firstImg = [...card.querySelectorAll('img')].find((img) => /^https?:/.test(img.currentSrc || img.src || ''));
+    const imageUrl = firstImg ? (firstImg.currentSrc || firstImg.src) : '';
+    const noteLines = ['Chaves na Mão — capturado automaticamente'];
+    if (condoText) noteLines.push(`Condomínio: ${condoText}`);
+    if (specs.area) noteLines.push(`Área: ${specs.area}`);
+    if (specs.bedrooms) noteLines.push(`Quartos: ${specs.bedrooms}`);
+    if (specs.bathrooms) noteLines.push(`Banheiros: ${specs.bathrooms}`);
+    if (specs.parking) noteLines.push(`Vagas: ${specs.parking}`);
+    if (priceNum && areaNum) noteLines.push(`Preço/m²: R$ ${Math.round(priceNum / areaNum).toLocaleString('pt-BR')}`);
 
     return {
       title: title || [typology, neighborhoodCity].filter(Boolean).join(' · ') || 'Imóvel capturado do Chaves na Mão',
       portal: 'chavesnamao',
       url,
-      price: parseMoney(priceStrong),
-      priceCurrent: parseMoney(priceStrong),
+      price: priceNum,
+      priceCurrent: priceNum,
+      area: areaNum,
       recordDate: todayISO(),
       status: 'active',
       groupKey,
-      typology: [typology, ...details].filter(Boolean).join(' · '),
+      typology,
       location,
       tagline,
-      notes,
+      notes: noteLines.join('\n'),
+      imageUrl,
       isManual: false
     };
   }
@@ -296,6 +326,42 @@
   function scan() {
     document.querySelectorAll(CARD_SELECTOR).forEach(injectButton);
   }
+
+
+  function nextPageUrl() {
+    try {
+      const url = new URL(location.href);
+      const current = Number(url.searchParams.get('pg') || '1') || 1;
+      const hasMore = [...document.querySelectorAll('a[href*="pg="]')].some((a) => {
+        try { return Number(new URL(a.href, location.origin).searchParams.get('pg')) > current; } catch { return false; }
+      });
+      if (!hasMore) return '';
+      url.searchParams.set('pg', String(current + 1));
+      return url.toString();
+    } catch {
+      return '';
+    }
+  }
+
+  // O carrossel só monta a foto quando o card aparece na tela
+  async function prepareCard(card) {
+    if (card.querySelector('img')) return;
+    card.scrollIntoView({ block: 'center' });
+    for (let waited = 0; waited < 1500 && !card.querySelector('img'); waited += 150) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+  }
+
+  // Adaptador para a captura em massa compartilhada (content/bulk-capture.js)
+  globalThis.__radarPortal = {
+    portal: 'chavesnamao',
+    label: 'Chaves na Mão',
+    cardSelector: CARD_SELECTOR,
+    extract: extractCardData,
+    isRental: (card) => /\/\s*m[êe]s|aluguel/i.test(text(card.querySelector('[aria-label="Preço"]'))),
+    nextPageUrl,
+    prepareCard
+  };
 
   function boot() {
     ensureStyles();

@@ -9,6 +9,15 @@
     return String(node?.textContent || '').replace(/\s+/g, ' ').trim();
   }
 
+  function directText(el) {
+    if (!el) return '';
+    return [...el.childNodes]
+      .filter(n => n.nodeType === 3)
+      .map(n => n.textContent.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join(' ');
+  }
+
   function normalizeUrl(value) {
     const raw = String(value || '').trim();
     if (!raw) return '';
@@ -34,6 +43,12 @@
 
   function todayISO() {
     return new Date().toISOString().slice(0, 10);
+  }
+
+  function parseAreaNum(value) {
+    const match = String(value || '').match(/(\d+[\.,]?\d*)/);
+    if (!match) return 0;
+    return Number(match[1].replace(',', '.')) || 0;
   }
 
   function inferTypology(title = '') {
@@ -68,45 +83,67 @@
   }
 
   function extractCardData(card) {
-    const linkEl = card.querySelector('a[role="link"][href*="zapimoveis.com.br/imovel/"]');
-    const titleAttr = linkEl?.getAttribute('title') || '';
-    const location = text(card.querySelector('[data-cy="rp-cardProperty-location-txt"]'));
-    const street = text(card.querySelector('[data-cy="rp-cardProperty-street-txt"]'));
-    const priceText = text(card.querySelector('[data-cy="rp-cardProperty-price-txt"] p'));
-    const highlight = text(card.querySelector('[data-cy="rp-cardProperty-tag-txt"]'));
+    const linkEl    = card.querySelector('a[role="link"][href*="zapimoveis.com.br/imovel/"]')
+                   || card.querySelector('a[href*="/imovel/"]')
+                   || card.querySelector('a[href]');
+    const titleAttr = linkEl?.getAttribute('title') || linkEl?.getAttribute('aria-label') || '';
+    const url       = normalizeUrl(linkEl?.href || linkEl?.getAttribute('href') || '');
+
+    // Descrição do tipo fica no primeiro elemento filho (span/p); bairro/cidade é text node direto.
+    const h2El        = card.querySelector('[data-cy="rp-cardProperty-location-txt"]');
+    const typeDesc    = text(h2El?.firstElementChild);
+    const neighborhood = directText(h2El) || text(h2El).replace(typeDesc, '').trim();
+    const street      = text(card.querySelector('[data-cy="rp-cardProperty-street-txt"]'));
+
+    // Preço
+    const priceContainer = card.querySelector('[data-cy="rp-cardProperty-price-txt"]');
+    const priceText = text(priceContainer?.querySelector('p span') || priceContainer?.querySelector('p') || priceContainer);
+    const iptuText  = text(priceContainer?.querySelector('p:nth-of-type(2)'));
+
+    const highlight  = text(card.querySelector('[data-cy="rp-cardProperty-tag-txt"]'));
     const advertiser = text(card.querySelector('[data-testid="verified-advertiser-icon"]')?.closest('li'));
-    const area = text(card.querySelector('[data-cy="rp-cardProperty-propertyArea-txt"]'));
-    const bedrooms = text(card.querySelector('[data-cy="rp-cardProperty-bedroomQuantity-txt"]'));
-    const bathrooms = text(card.querySelector('[data-cy="rp-cardProperty-bathroomQuantity-txt"]'));
-    const parking = text(card.querySelector('[data-cy="rp-cardProperty-parkingSpacesQuantity-txt"]'));
-    const url = normalizeUrl(linkEl?.href || '');
+    const area       = text(card.querySelector('[data-cy="rp-cardProperty-propertyArea-txt"]'));
+    const bedrooms   = text(card.querySelector('[data-cy="rp-cardProperty-bedroomQuantity-txt"]'));
+    const bathrooms  = text(card.querySelector('[data-cy="rp-cardProperty-bathroomQuantity-txt"]'));
+    const parking    = text(card.querySelector('[data-cy="rp-cardProperty-parkingSpacesQuantity-txt"]'));
 
-    const details = [area, bedrooms, bathrooms, parking].filter(Boolean);
-    const typology = inferTypology(titleAttr) || inferTypology(location);
-    const locationShort = [location, street].filter(Boolean).join(' · ');
-    const tagline = [locationShort, details.join(' · ')].filter(Boolean).join(' · ').slice(0, 180);
-    const groupKey = inferGroupKey(titleAttr, location, street, advertiser, highlight);
+    const details      = [area, bedrooms, bathrooms, parking].filter(Boolean);
+    const typology     = inferTypology(titleAttr) || inferTypology(typeDesc);
+    const location     = [neighborhood, street].filter(Boolean).join(' · ');
+    const tagline      = [location, details.join(' · ')].filter(Boolean).join(' · ').slice(0, 180);
+    const groupKey     = inferGroupKey(titleAttr, neighborhood, street, advertiser, highlight);
 
-    const notes = [
-      'Capturado automaticamente do card do ZAP Imóveis.',
-      advertiser ? `Anunciante: ${advertiser}` : '',
-      highlight ? `Badge: ${highlight}` : '',
-      details.length ? `Detalhes do card: ${details.join(' | ')}` : ''
-    ].filter(Boolean).join('\n');
+    const priceNum = parseMoney(priceText);
+    const areaNum  = parseAreaNum(area);
+    const firstImg = [...card.querySelectorAll('img')].find((img) => /^https?:/.test(img.currentSrc || img.getAttribute('src') || ''));
+    const imageUrl = firstImg ? (firstImg.currentSrc || firstImg.getAttribute('src')) : '';
+
+    const noteLines = ['ZAP Imóveis — capturado automaticamente'];
+    if (advertiser) noteLines.push(`Anunciante: ${advertiser}`);
+    if (highlight)  noteLines.push(`Destaque: ${highlight}`);
+    if (iptuText)   noteLines.push(`Info adicional: ${iptuText}`);
+    if (area)       noteLines.push(`Área: ${area}`);
+    if (bedrooms)   noteLines.push(`Quartos: ${bedrooms}`);
+    if (bathrooms)  noteLines.push(`Banheiros: ${bathrooms}`);
+    if (parking)    noteLines.push(`Vagas: ${parking}`);
+    if (priceNum && areaNum) noteLines.push(`Preço/m²: R$ ${Math.round(priceNum / areaNum).toLocaleString('pt-BR')}`);
 
     return {
-      title: titleAttr || [typology, locationShort].filter(Boolean).join(' · ') || 'Imóvel capturado do ZAP Imóveis',
+      title: titleAttr || [typology, location].filter(Boolean).join(' · ') || 'Imóvel capturado do ZAP Imóveis',
       portal: 'zapimoveis',
       url,
-      price: parseMoney(priceText),
-      priceCurrent: parseMoney(priceText),
+      price: priceNum,
+      priceCurrent: priceNum,
+      area: areaNum,
       recordDate: todayISO(),
       status: 'active',
       groupKey,
       typology: [typology, ...details].filter(Boolean).join(' · '),
-      location: locationShort,
+      location,
       tagline,
-      notes,
+      notes: noteLines.join('\n'),
+      imageUrl,
+      advertiserName: advertiser,
       isManual: false
     };
   }
@@ -272,6 +309,46 @@
   function scan(root = document) {
     root.querySelectorAll(CARD_SELECTOR).forEach(injectButton);
   }
+
+
+  function nextPageUrl() {
+    try {
+      const url = new URL(location.href);
+      const current = Number(url.searchParams.get('pagina') || '1') || 1;
+      const hasMore = [...document.querySelectorAll('a[href*="pagina="]')].some((a) => {
+        try { return Number(new URL(a.href, location.origin).searchParams.get('pagina')) > current; } catch { return false; }
+      });
+      if (!hasMore) return '';
+      url.searchParams.set('pagina', String(current + 1));
+      return url.toString();
+    } catch {
+      return '';
+    }
+  }
+
+  // Adaptador para a captura em massa compartilhada (content/bulk-capture.js)
+  globalThis.__radarPortal = {
+    portal: 'zapimoveis',
+    label: 'ZAP Imóveis',
+    cardSelector: CARD_SELECTOR,
+    // Card "deduplicado" agrupa vários anúncios e não tem link próprio
+    extract: (card) => (card.querySelector('[data-cy="listing-card-deduplicated-button"]') ? null : extractCardData(card)),
+    isRental: (card) => /\/\s*m[êe]s|aluguel/i.test(text(card.querySelector('[data-cy="rp-cardProperty-price-txt"]'))),
+    nextPageUrl,
+    // Bairro do filtro de localização: /venda/imoveis/mt+cuiaba++quilombo/
+    locationFromUrl: () => {
+      const segment = location.pathname.split('/').find((part) => part.includes('++')) || '';
+      return decodeURIComponent(segment.split('++').pop() || '').replace(/\+/g, ' ');
+    },
+    priceRangeFromUrl: () => {
+      try {
+        const params = new URL(location.href).searchParams;
+        return { min: Number(params.get('precoMinimo')) || 0, max: Number(params.get('precoMaximo')) || 0 };
+      } catch {
+        return { min: 0, max: 0 };
+      }
+    }
+  };
 
   const observer = new MutationObserver((mutations) => {
     for (const mutation of mutations) {

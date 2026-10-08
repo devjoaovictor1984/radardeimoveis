@@ -1,13 +1,17 @@
 (() => {
-  const STORAGE_KEY = 'properties';
   const PENDING_CAPTURE_KEY = 'pendingCapture';
   const DEBUG_KEY = 'debugCaptureState';
   const CARD_SELECTOR = 'section.olx-adcard';
   const INJECTED_ATTR = 'data-radar-injected';
   const BUTTON_CLASS = 'radar-imoveis-capture-btn';
 
+
   function debug(...args) {
     console.log('[Radar OLX]', ...args);
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   function parseMoney(value) {
@@ -32,34 +36,6 @@
     } catch {
       return raw;
     }
-  }
-
-  function sameComparableUrl(left, right) {
-    return normalizeStoredUrl(left) && normalizeStoredUrl(left) === normalizeStoredUrl(right);
-  }
-
-  function normalizeItem(item) {
-    const price = Number(item.priceCurrent ?? item.price ?? 0);
-    return {
-      id: item.id || crypto.randomUUID(),
-      title: item.title || 'Sem título',
-      portal: item.portal || 'manual',
-      url: item.url || '',
-      price,
-      priceInitial: Number(item.priceInitial ?? price),
-      priceCurrent: price,
-      recordDate: item.recordDate || new Date().toISOString().slice(0, 10),
-      status: item.status || 'active',
-      groupKey: (item.groupKey || item.group || '').trim(),
-      typology: (item.typology || '').trim(),
-      location: (item.location || '').trim(),
-      tagline: (item.tagline || '').trim(),
-      notes: (item.notes || '').trim(),
-      isManual: item.isManual !== false,
-      createdAt: item.createdAt || new Date().toISOString(),
-      updatedAt: item.updatedAt || new Date().toISOString(),
-      history: Array.isArray(item.history) ? item.history : []
-    };
   }
 
   async function setDebugState(payload) {
@@ -93,6 +69,12 @@
       .map((node) => text(node))
       .filter(Boolean);
 
+    let area = 0;
+    for (const label of details) {
+      const match = label.match(/(\d+[\.,]?\d*)\s*metros?\s*quadrados?/i);
+      if (match) { area = Number(match[1].replace(',', '.')); break; }
+    }
+
     const typology = details.join(' · ');
     const taglineParts = [location, details.slice(0, 2).join(' · ')].filter(Boolean);
     const notes = [
@@ -108,77 +90,84 @@
       portal: 'olx',
       url: normalizeStoredUrl(link?.href || ''),
       price: parseMoney(priceText),
+      area,
       recordDate: new Date().toISOString().slice(0, 10),
       status: 'active',
       groupKey: '',
       typology,
       location,
       tagline: taglineParts.join(' · ').slice(0, 120),
-      notes
+      notes,
+      imageUrl: image
     };
   }
 
+  // Salva pelo service worker: mesma normalização, trava de concorrência e
+  // regra de recaptura (não zera dias no radar nem apaga foto) de todos os portais.
   async function upsertCapturedProperty(payload) {
-    const store = await chrome.storage.local.get([STORAGE_KEY]);
-    const items = Array.isArray(store[STORAGE_KEY]) ? store[STORAGE_KEY].map(normalizeItem) : [];
-    const now = new Date().toISOString();
-    const existingIndex = items.findIndex((item) => sameComparableUrl(item.url, payload.url));
+    const response = await chrome.runtime.sendMessage({ type: 'RADAR_UPSERT_PROPERTY', payload });
+    if (!response?.ok) throw new Error(response?.error || 'Falha ao salvar captura.');
+    return response;
+  }
 
-    if (existingIndex >= 0) {
-      const current = items[existingIndex];
-      const history = Array.isArray(current.history) ? [...current.history] : [];
-      const nextPrice = Number(payload.price || current.priceCurrent || 0);
 
-      if (Number(current.priceCurrent) !== nextPrice && nextPrice > 0) {
-        history.unshift({
-          type: 'price_update',
-          label: `Preço alterado de ${current.priceCurrent} para ${nextPrice}`,
-          at: now
-        });
-      }
-
-      items[existingIndex] = normalizeItem({
-        ...current,
-        ...payload,
-        price: nextPrice || current.priceCurrent,
-        priceCurrent: nextPrice || current.priceCurrent,
-        priceInitial: current.priceInitial || nextPrice || current.priceCurrent,
-        updatedAt: now,
-        history
-      });
-
-      await chrome.storage.local.set({ [STORAGE_KEY]: items });
-      return { mode: 'updated', item: items[existingIndex] };
+  async function isLoggedIn() {
+    try {
+      const stored = await chrome.storage.local.get('userSession');
+      return Boolean(stored?.userSession?.uid);
+    } catch {
+      return false;
     }
+  }
 
-    const next = normalizeItem({
-      ...payload,
-      id: crypto.randomUUID(),
-      price: Number(payload.price || 0),
-      priceInitial: Number(payload.price || 0),
-      priceCurrent: Number(payload.price || 0),
-      createdAt: now,
-      updatedAt: now,
-      history: [{ type: 'created', label: `Capturado da OLX com preço ${Number(payload.price || 0)}`, at: now }]
-    });
+  async function isWithinLimit() {
+    try {
+      const stored = await chrome.storage.local.get(['userSession', 'properties']);
+      const plan = stored?.userSession?.plan || 'free';
+      if (plan === 'premium') return true;
+      const count = Array.isArray(stored.properties) ? stored.properties.length : 0;
+      return count < 20;
+    } catch {
+      return true;
+    }
+  }
 
-    items.unshift(next);
-    await chrome.storage.local.set({ [STORAGE_KEY]: items });
-    return { mode: 'created', item: next };
+  function showFeedback(button, message, originalText, tone = 'neutral') {
+    button.disabled = false;
+    button.textContent = message;
+    button.style.background = tone === 'error' ? '#ef4444' : tone === 'success' ? '#22c55e' : '#6b7280';
+    setTimeout(() => {
+      button.textContent = originalText;
+      button.style.background = '#ff8a1d';
+    }, 2200);
   }
 
   async function handleCapture(event, card, button) {
     event.preventDefault();
     event.stopPropagation();
 
+    const originalText = button.textContent;
     const payload = collectCardData(card);
     debug('botão clicado', payload);
+
+    // Verifica login
+    if (!(await isLoggedIn())) {
+      showFeedback(button, 'Faça login no Radar', originalText, 'error');
+      try { await chrome.runtime.sendMessage({ type: 'RADAR_OPEN_PANEL' }); } catch { /* ignora */ }
+      return;
+    }
+
+    // Verifica limite do plano
+    if (!(await isWithinLimit())) {
+      showFeedback(button, 'Limite atingido — veja o Radar', originalText, 'error');
+      try { await chrome.runtime.sendMessage({ type: 'RADAR_OPEN_PANEL' }); } catch { /* ignora */ }
+      return;
+    }
 
     if (!payload.title || !payload.url) {
       console.error('[Radar OLX] Não foi possível capturar título ou URL do card.', card);
       await setDebugState({ phase: 'validation_error', error: 'Payload sem título ou URL.', payload });
-      button.textContent = 'Erro ao capturar';
-      setTimeout(() => { button.textContent = '✓ Salvar no Radar'; }, 1800);
+      showFeedback(button, 'Erro ao capturar', originalText, 'error');
       return;
     }
 
@@ -202,17 +191,11 @@
       }
 
       await setDebugState({ phase: 'completed', title: payload.title, url: payload.url, mode: upsertResult.mode, opened, openError });
-      button.textContent = opened ? 'Salvo' : 'Salvo (abra o Radar)';
-      setTimeout(() => {
-        button.disabled = false;
-        button.textContent = '✓ Salvar no Radar';
-      }, 1800);
+      showFeedback(button, opened ? 'Salvo ✓' : 'Salvo (abra o Radar)', originalText, 'success');
     } catch (error) {
       console.error('[Radar OLX] Falha ao salvar captura:', error);
       await setDebugState({ phase: 'fatal_error', error: error?.message || String(error), title: payload.title, url: payload.url });
-      button.disabled = false;
-      button.textContent = 'Erro ao salvar';
-      setTimeout(() => { button.textContent = '✓ Salvar no Radar'; }, 1800);
+      showFeedback(button, error?.message?.slice(0, 30) || 'Erro ao salvar', originalText, 'error');
     }
   }
 
@@ -239,7 +222,112 @@
     debug('botão injetado em card', collectCardData(card).title);
   }
 
-  function scan() { document.querySelectorAll(CARD_SELECTOR).forEach(injectIntoCard); }
+  // ══════════════════════════════════════════════════════════════
+  //  CAPTURA EM MASSA — varre a listagem inteira paginando à vista
+  // ══════════════════════════════════════════════════════════════
+
+
+  // Cabeçalho da listagem: "1 - 21 de 21 resultados". É o sinal mais confiável de
+  // fim da busca: depois do último resultado a OLX "completa" com qualquer anúncio.
+  function readResultsRange() {
+    for (const el of document.querySelectorAll('p, span, h2')) {
+      if (el.children.length) continue;
+      const match = (el.textContent || '').trim().match(/^([\d.]+)\s*-\s*([\d.]+)\s+de\s+([\d.]+)\s+resultados?$/i);
+      if (match) {
+        const toNumber = (value) => Number(value.replace(/\./g, ''));
+        return { start: toNumber(match[1]), end: toNumber(match[2]), total: toNumber(match[3]) };
+      }
+    }
+    return null;
+  }
+
+  // Bairro escolhido no filtro de localização: /estado-mt/regiao-de-cuiaba/cuiaba/quilombo
+  function locationFromUrl() {
+    const segments = location.pathname.split('/').filter(Boolean);
+    const stateIndex = segments.findIndex((segment) => /^estado-[a-z]{2}$/.test(segment));
+    return stateIndex >= 0 && segments.length - stateIndex >= 4 ? segments[segments.length - 1] : '';
+  }
+
+  // Avança a paginação SEM perder os filtros: reconstrói a partir da URL atual
+  // (que já carrega o filtro do usuário) e só altera o parâmetro de página ?o=.
+  // Só avança se o cabeçalho ou o botão de próxima página indicarem que há mais.
+  function findNextPageUrl() {
+    const range = readResultsRange();
+    if (range && range.end >= range.total) return '';
+    let targetPage = 0;
+    const selectors = [
+      'a[data-lurker-detail="next_page"]',
+      'a[data-lurker-detail="forward_button"]',
+      'a[rel="next"]',
+      'a[aria-label*="Próxima" i]',
+      'a[aria-label*="seguinte" i]'
+    ];
+    for (const selector of selectors) {
+      const el = document.querySelector(selector);
+      if (el?.href) {
+        try { targetPage = Number(new URL(el.href).searchParams.get('o')) || 0; } catch { /* ignora */ }
+        break;
+      }
+    }
+    // Sem botão e sem cabeçalho não há como saber se existe próxima página: para.
+    if (!targetPage && !range) return '';
+    try {
+      const url = new URL(location.href);
+      const current = Number(url.searchParams.get('o') || '1') || 1;
+      const next = targetPage > current ? targetPage : current + 1;
+      url.searchParams.set('o', String(next));
+      return url.toString();
+    } catch {
+      return '';
+    }
+  }
+
+  // Lê a faixa de preço do filtro da OLX na URL (ps = preço inicial, pe = preço final)
+  function readUrlPriceRange() {
+    try {
+      const params = new URL(location.href).searchParams;
+      const min = Number(params.get('ps')) || 0;
+      const max = Number(params.get('pe')) || 0;
+      return { min, max };
+    } catch {
+      return { min: 0, max: 0 };
+    }
+  }
+
+  // Detecta cards de locação/temporada (preço por mês) para não misturar com venda
+  function cardIsRental(card) {
+    const priceText = text(card.querySelector('.olx-adcard__price')).toLowerCase();
+    if (/m[êe]s|mensal|tempor[áa]da/.test(priceText)) return true;
+    const infos = [...card.querySelectorAll('.olx-adcard__price-info, .olx-adcard__detail')]
+      .map((n) => (n.textContent || '').toLowerCase()).join(' ');
+    return /aluguel|loca[çc][ãa]o|tempor[áa]da|\/m[êe]s/.test(infos);
+  }
+
+  // Adaptador para a captura em massa compartilhada (content/bulk-capture.js)
+  globalThis.__radarPortal = {
+    portal: 'olx',
+    label: 'OLX',
+    cardSelector: CARD_SELECTOR,
+    extract: collectCardData,
+    isRental: (card) => cardIsRental(card),
+    nextPageUrl: findNextPageUrl,
+    resultCardLimit: () => {
+      const range = readResultsRange();
+      return range ? Math.max(0, range.end - range.start + 1) : 0;
+    },
+    locationFromUrl,
+    priceRangeFromUrl: () => readUrlPriceRange(),
+    searchKeywords: () => {
+      try { return new URL(location.href).searchParams.get('q') || ''; } catch { return ''; }
+    },
+    suggestGroupName: () => {
+      try { return (new URL(location.href).searchParams.get('q') || '').replace(/\+/g, ' '); } catch { return ''; }
+    }
+  };
+
+  function scan() {
+    document.querySelectorAll(CARD_SELECTOR).forEach(injectIntoCard);
+  }
 
   const observer = new MutationObserver(() => scan());
   observer.observe(document.documentElement, { childList: true, subtree: true });

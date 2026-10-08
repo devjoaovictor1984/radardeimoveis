@@ -2,11 +2,47 @@
   "manifest_version": 3,
   "name": "Radar de Imóveis",
   "description": "Organize anúncios imobiliários, agrupe comparáveis e acompanhe a faixa de preço em um side panel limpo.",
-  "version": "1.0.9",
+  "version": "1.4.1",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0W7NNdriWI7kxXxS6KvNkI/PIDrNr80ig7dBpzXbEtYDOgEzNIwKP7M03+jYF+uudo//7EyK7sDu1RGtOU5MH7yxkyZlG7cpwSOd0GiXmhOam0HfQfDLPVPIV9ClVYMEVCR0Oc0/DFoGyN1Pu03eWWGEIGDHao8J5uIMVSaOIvPVG68ket7yESuX+AGbcTnqumuXwx5qTqU2cDt4QHMlt+H2OsVM8aCRi9/pAqknb4ZFesEzmPqp7JP1MOUsY4gbHOoQjVcr5wskFtuYzTmrDJwBAw53ZDdaAiDNEUDw/QVtksgf/iZb5rRNuVTNfPyWT1Gya61CRb6lvBqvP0fLfQIDAQAB",
   "minimum_chrome_version": "116",
   "permissions": [
     "storage",
-    "sidePanel"
+    "sidePanel",
+    "identity",
+    "tabs",
+    "notifications"
+  ],
+  "host_permissions": [
+    "https://identitytoolkit.googleapis.com/*",
+    "https://firestore.googleapis.com/*",
+    "https://accounts.google.com/*"
+  ],
+  "oauth2": {
+    "client_id": "102843795989-b8416dsm6amd3erov4a75hmhscuisjun.apps.googleusercontent.com",
+    "scopes": [
+      "email",
+      "profile",
+      "openid"
+    ]
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "report/index.html",
+        "report/report.css",
+        "report/report.js",
+        "report/lib.js",
+        "report/client-pdf.js",
+        "report/client.html",
+        "firebase/config.js",
+        "firebase/api.js",
+        "icons/*",
+        "assets/*"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
   ],
   "action": {
     "default_title": "Abrir Radar de Imóveis",
@@ -36,7 +72,9 @@
         "*://*.olx.com.br/*"
       ],
       "js": [
-        "content/olx.js"
+        "content/olx.js",
+        "content/bulk-capture.js",
+        "content/radar-page-badge.js"
       ],
       "run_at": "document_idle"
     },
@@ -45,7 +83,9 @@
         "*://*.vivareal.com.br/*"
       ],
       "js": [
-        "content/vivareal.js"
+        "content/vivareal.js",
+        "content/bulk-capture.js",
+        "content/radar-page-badge.js"
       ],
       "run_at": "document_idle"
     },
@@ -54,7 +94,9 @@
         "*://*.chavesnamao.com.br/*"
       ],
       "js": [
-        "content/chavesnamao.js"
+        "content/chavesnamao.js",
+        "content/bulk-capture.js",
+        "content/radar-page-badge.js"
       ],
       "run_at": "document_idle"
     },
@@ -63,7 +105,20 @@
         "*://*.zapimoveis.com.br/*"
       ],
       "js": [
-        "content/zapimoveis.js"
+        "content/zapimoveis.js",
+        "content/bulk-capture.js",
+        "content/radar-page-badge.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.imovelweb.com.br/*"
+      ],
+      "js": [
+        "content/imovelweb.js",
+        "content/bulk-capture.js",
+        "content/radar-page-badge.js"
       ],
       "run_at": "document_idle"
     }

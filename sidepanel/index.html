@@ -8,24 +8,276 @@
   </head>
   <body>
     <div class="app-shell">
+
+      <!-- Auth banner — oculto até JS resolver o estado de login -->
+      <div id="auth-banner" class="auth-banner">
+
+        <!-- Loading -->
+        <div id="auth-loading" class="auth-row auth-row--center">
+          <span class="auth-spinner"></span>
+          <span>Verificando sessão…</span>
+        </div>
+
+        <!-- Deslogado -->
+        <div id="auth-login" class="auth-row auth-row--between hidden">
+          <div class="auth-text">
+            <strong>Entre para salvar seu progresso</strong>
+            <span>Grátis · Até 20 imóveis</span>
+          </div>
+          <button id="btn-signin" class="btn-google" type="button">
+            Entrar com Google
+          </button>
+        </div>
+
+        <!-- Logado -->
+        <div id="auth-user" class="auth-row auth-row--between hidden">
+          <div class="auth-user-info">
+            <span id="auth-username" class="auth-username"></span>
+            <span id="auth-plan-badge" class="plan-badge plan-badge--free">FREE</span>
+          </div>
+          <div class="auth-actions">
+            <button id="btn-upgrade" class="btn-upgrade hidden" type="button">Seja Premium ↗</button>
+            <button id="btn-signout" class="btn-signout" type="button">Sair</button>
+          </div>
+        </div>
+
+        <!-- Aviso de sync com Firestore (aparece só se falhar) -->
+        <div id="auth-sync-warning" class="auth-sync-warning hidden">
+          <span id="auth-sync-warning-msg">⚠ Banco não sincronizado — configure as regras do Firestore.</span>
+          <div class="auth-sync-actions">
+            <button id="btn-retry-sync" class="btn-retry-sync" type="button">Tentar Sincronizar</button>
+            <button id="btn-copy-uid" class="btn-copy-uid" type="button" title="Copiar seu UID">Copiar UID</button>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Header -->
       <header class="app-header">
-        <div>
+        <div class="app-header__brand">
+          <nav class="portal-strip" aria-label="Portais compatíveis">
+            <span class="portal-strip__label">Funciona em</span>
+            <a class="portal-chip" href="https://www.olx.com.br/imoveis" target="_blank" rel="noopener noreferrer">OLX</a>
+            <a class="portal-chip" href="https://www.vivareal.com.br" target="_blank" rel="noopener noreferrer">Viva Real</a>
+            <a class="portal-chip" href="https://www.zapimoveis.com.br" target="_blank" rel="noopener noreferrer">ZAP Imóveis</a>
+            <a class="portal-chip" href="https://www.chavesnamao.com.br" target="_blank" rel="noopener noreferrer">Chaves na Mão</a>
+            <a class="portal-chip" href="https://www.imovelweb.com.br" target="_blank" rel="noopener noreferrer">ImovelWeb</a>
+          </nav>
           <h1>Radar de Imóveis</h1>
-          <p class="subtitle">Cadastre anúncios manualmente, organize por conjunto comparável e visualize uma base mais útil para follow up e avaliação.</p>
         </div>
         <div class="header-actions">
-          <button id="toggle-form" class="primary-btn">+ Novo imóvel</button>
-          <button id="toggle-tutorial" class="ghost-btn" type="button">Como funciona</button>
+          <button id="toggle-form" class="primary-btn">+ Novo</button>
+          <button id="toggle-export" class="ghost-btn" type="button">PDF</button>
+          <button id="toggle-selection" class="ghost-btn" type="button" title="Seleção de imóveis para o cliente, sem links">Seleção</button>
+          <button id="toggle-settings" class="ghost-btn hidden" type="button" title="Configurações de marca">⚙</button>
+          <button id="toggle-admin" class="ghost-btn ghost-btn--admin hidden" type="button" title="Painel Admin">Admin</button>
+          <button id="toggle-tutorial" class="ghost-btn" type="button">Ajuda</button>
         </div>
       </header>
 
+      <!-- Export panel -->
+      <section class="panel export-panel hidden" id="export-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Exportar relatório PDF</h2>
+            <p class="section-note">Personalize e selecione os conjuntos a incluir.</p>
+          </div>
+          <button class="ghost-btn" id="close-export" type="button">Fechar</button>
+        </div>
+
+        <div class="field-grid field-grid--two" style="margin-bottom:10px">
+          <label>
+            <span>Título do relatório</span>
+            <input type="text" id="export-title" placeholder="Laudo de Amostragem de Mercado" maxlength="100" />
+          </label>
+          <label>
+            <span>Cliente / Finalidade</span>
+            <input type="text" id="export-client" placeholder="João Silva — Av. Mato Grosso" maxlength="100" />
+          </label>
+        </div>
+        <label style="margin-bottom:10px">
+          <span>Responsável pela análise</span>
+          <input type="text" id="export-analyst" placeholder="Nome do corretor ou empresa" maxlength="100" />
+        </label>
+
+        <div class="field-grid field-grid--two" style="margin-bottom:10px">
+          <label>
+            <span>Taxa de depreciação (%)</span>
+            <input type="number" id="export-depreciation" min="0" max="30" step="0.5" value="10" placeholder="10" />
+            <small class="field-help">Sugestão: 5 a 15% para ajustar superestimação. Use 0 para omitir a coluna.</small>
+          </label>
+          <label>
+            <span>Custo de construção — SINAPI (R$/m²)</span>
+            <input type="number" id="export-sinapi" min="0" step="50" placeholder="Ex.: 2400" />
+            <small class="field-help">Custo de construir por m² na sua cidade (referência SINAPI). Compara com o m² pedido. Opcional.</small>
+          </label>
+        </div>
+
+        <div class="field-grid field-grid--two" style="margin-bottom:10px">
+          <label>
+            <span>Valor do m² do terreno (R$/m²)</span>
+            <input type="number" id="export-land" min="0" step="50" placeholder="Ex.: 1200" />
+            <small class="field-help">Valor de mercado do m² de terreno na região. Opcional — usado como referência de custo.</small>
+          </label>
+        </div>
+
+        <p class="section-note" style="margin-bottom:6px">Conjuntos a incluir:</p>
+        <div id="export-group-list" class="export-group-list"></div>
+        <label class="export-ungrouped-label">
+          <input type="checkbox" id="export-ungrouped" checked />
+          <span>Incluir imóveis sem conjunto</span>
+        </label>
+        <div class="form-actions" style="margin-top:10px">
+          <button class="primary-btn" id="generate-report">Gerar relatório PDF</button>
+          <button class="ghost-btn" id="export-select-all" type="button">Todos</button>
+        </div>
+      </section>
+
+      <!-- Seleção para cliente (captação) -->
+      <section class="panel selection-panel hidden" id="selection-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Seleção para cliente</h2>
+            <p class="section-note">PDF com fotos e sem links, portal ou anunciante. A versão interna traz os links com os mesmos códigos.</p>
+          </div>
+          <button class="ghost-btn" id="close-selection" type="button">Fechar</button>
+        </div>
+
+        <div class="sel-saved-row">
+          <select id="sel-saved" title="Seleções salvas"></select>
+          <button class="danger-btn hidden" id="sel-delete" type="button">Excluir</button>
+        </div>
+
+        <div class="field-grid field-grid--two">
+          <label>
+            <span>Cliente</span>
+            <input type="text" id="sel-client" maxlength="100" placeholder="Família Souza" />
+          </label>
+          <label>
+            <span>Corretor / contato</span>
+            <input type="text" id="sel-broker" maxlength="100" placeholder="Ana · (65) 99999-0000" />
+          </label>
+        </div>
+        <label class="sel-field">
+          <span>Título</span>
+          <input type="text" id="sel-title" maxlength="100" placeholder="Seleção de imóveis" />
+        </label>
+        <label class="sel-field">
+          <span>Mensagem de abertura</span>
+          <textarea id="sel-message" rows="2" maxlength="600" placeholder="Separei as opções que mais combinam com o que conversamos."></textarea>
+        </label>
+
+        <div class="sel-options">
+          <label class="export-ungrouped-label"><input type="checkbox" id="sel-opt-photos" checked /><span>Fotos</span></label>
+          <label class="export-ungrouped-label"><input type="checkbox" id="sel-opt-neighborhood" checked /><span>Bairro</span></label>
+          <label class="export-ungrouped-label"><input type="checkbox" id="sel-opt-condofee" checked /><span>Taxa de condomínio</span></label>
+          <label class="export-ungrouped-label" title="O nome do condomínio facilita o cliente achar o anúncio sozinho"><input type="checkbox" id="sel-opt-condo" /><span>Nome do condomínio</span></label>
+          <label class="export-ungrouped-label" title="Conta a partir da primeira captura no Radar (a data de cadastro do imóvel). O anúncio pode ser mais antigo."><input type="checkbox" id="sel-opt-listingage" /><span>Tempo anunciado</span></label>
+        </div>
+        <label class="sel-field sel-field--depr" title="Mostra abaixo do preço o valor sugerido com essa redução. Deixe 0 para não mostrar.">
+          <span>Taxa de depreciação (%) — valor sugerido abaixo do preço</span>
+          <input type="number" id="sel-depreciation" min="0" max="30" step="0.5" placeholder="0 = não mostrar" />
+        </label>
+
+        <div class="sel-items-header">
+          <strong>Imóveis</strong>
+          <span id="sel-count" class="section-note"></span>
+        </div>
+        <div class="sel-add-row">
+          <button class="ghost-btn" id="sel-add-filtered" type="button">+ Da lista filtrada</button>
+          <button class="ghost-btn" id="sel-add-bulk" type="button">+ Selecionados</button>
+        </div>
+        <p id="sel-empty" class="section-note sel-empty">Filtre a lista abaixo (preço, m², quartos, bairro…) e adicione os imóveis filtrados, ou marque imóveis com ☐ e adicione os selecionados.</p>
+        <div id="sel-items" class="sel-items"></div>
+
+        <div id="sel-plan-notice" class="plan-limit-bar sel-plan-notice hidden">
+          <span id="sel-plan-notice-text"></span>
+          <button id="sel-upgrade" class="btn-upgrade-inline" type="button">Ver Premium</button>
+        </div>
+
+        <div class="form-actions sel-actions">
+          <button class="primary-btn" id="sel-generate-client" type="button">PDF do cliente</button>
+          <button class="ghost-btn" id="sel-generate-internal" type="button">Versão interna</button>
+          <button class="ghost-btn" id="sel-save" type="button">Salvar</button>
+          <select id="sel-variant" class="list-sort" title="Formato">
+            <option value="a4">A4</option>
+            <option value="mobile">Celular</option>
+          </select>
+        </div>
+      </section>
+
+      <!-- Configurações de Marca (Premium) -->
+      <section class="panel settings-panel hidden" id="settings-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Marca do relatório</h2>
+            <p class="section-note">Personalize o PDF com a identidade da sua empresa.</p>
+          </div>
+          <button class="ghost-btn" id="close-settings" type="button">Fechar</button>
+        </div>
+
+        <div class="settings-branding">
+          <label class="settings-logo-label">
+            <span>Logo da empresa</span>
+            <div class="settings-logo-preview" id="settings-logo-preview">
+              <img id="settings-logo-img" src="" alt="" class="hidden" />
+              <span id="settings-logo-placeholder">Nenhuma logo carregada</span>
+            </div>
+            <div class="settings-logo-actions">
+              <label class="ghost-btn settings-upload-label" for="settings-logo-input">Carregar imagem</label>
+              <input type="file" id="settings-logo-input" accept="image/*" class="hidden" />
+              <button id="settings-logo-remove" class="danger-btn hidden" type="button">Remover</button>
+            </div>
+            <small class="field-help">PNG ou JPG recomendado. Máx. 300 KB. Aparece no cabeçalho e rodapé do PDF.</small>
+          </label>
+
+          <label>
+            <span>Nome da empresa</span>
+            <input type="text" id="settings-company-name" maxlength="80" placeholder="Ex.: Imobiliária Exemplo" />
+            <small class="field-help">Substitui "Radar de Imóveis" no cabeçalho do relatório.</small>
+          </label>
+
+          <div class="form-actions">
+            <button class="primary-btn" id="settings-save" type="button">Salvar marca</button>
+            <button class="ghost-btn" id="settings-clear" type="button">Limpar tudo</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Painel Admin -->
+      <section class="panel admin-panel hidden" id="admin-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Painel Admin</h2>
+            <p class="section-note">Gerencie os usuários da extensão.</p>
+          </div>
+          <button class="ghost-btn" id="close-admin" type="button">Fechar</button>
+        </div>
+
+        <div class="admin-toolbar">
+          <input type="text" id="admin-search" class="admin-search" placeholder="Buscar por e-mail ou nome…" />
+          <span id="admin-total" class="admin-total">—</span>
+        </div>
+
+        <div id="admin-user-list" class="admin-user-list">
+          <p class="admin-loading">Carregando usuários…</p>
+        </div>
+
+        <div class="pagination" id="admin-pagination">
+          <button id="admin-prev" class="ghost-btn">←</button>
+          <span id="admin-page-info" class="page-info">1 / 1</span>
+          <button id="admin-next" class="ghost-btn">→</button>
+        </div>
+      </section>
+
+      <!-- Tutorial -->
       <section class="panel tutorial-panel hidden" id="tutorial-panel">
         <div class="panel-header">
           <div>
             <h2>Como funciona</h2>
-            <p class="section-note">Tutorial rápido, item por item, para usar a extensão sem contaminar a base comparável.</p>
+            <p class="section-note">Tutorial rápido para usar a extensão corretamente.</p>
           </div>
-          <button class="ghost-btn" id="close-tutorial" type="button">Fechar tutorial</button>
+          <button class="ghost-btn" id="close-tutorial" type="button">Fechar</button>
         </div>
 
         <div class="tutorial-grid">
@@ -33,7 +285,7 @@
             <span class="tutorial-step__number">1</span>
             <div>
               <h3>Cadastre o imóvel</h3>
-              <p>Preencha título, link, preço e data. O link ajuda a bloquear duplicidade óbvia da mesma oferta. Sem link limpo, sua base começa a inflar errada.</p>
+              <p>Preencha título, link, preço e data. O link bloqueia duplicidade da mesma oferta.</p>
             </div>
           </article>
 
@@ -41,60 +293,67 @@
             <span class="tutorial-step__number">2</span>
             <div>
               <h3>Defina o conjunto comparável</h3>
-              <p>Selecione um conjunto já existente ou crie um novo. O conjunto não deve ser só o nome genérico do condomínio. Ele precisa representar comparáveis reais dentro do mesmo padrão.</p>
+              <p>Selecione um conjunto existente ou crie um novo. Represente comparáveis reais do mesmo padrão.</p>
             </div>
           </article>
 
           <article class="tutorial-step">
             <span class="tutorial-step__number">3</span>
             <div>
-              <h3>Refine a leitura com tipologia</h3>
-              <p>Use campos como torre, metragem, quartos, final e padrão. Exemplo: <strong>Torre A · 68m² · 2Q · final 03</strong>. Isso evita misturar imóveis parecidos no endereço e diferentes no valor.</p>
+              <h3>Refine com tipologia</h3>
+              <p>Use campos como torre, metragem, quartos. Ex.: <strong>Torre A · 68m² · 2Q · final 03</strong>.</p>
             </div>
           </article>
 
           <article class="tutorial-step">
             <span class="tutorial-step__number">4</span>
             <div>
-              <h3>Clique no nome do conjunto</h3>
-              <p>O nome do conjunto nos cards funciona como botão. Ao clicar, a extensão abre a análise daquele grupo e mostra os imóveis usados na comparação.</p>
+              <h3>Clique no conjunto para analisar</h3>
+              <p>O nome do conjunto nos cards abre a análise estatística local daquele grupo.</p>
             </div>
           </article>
 
           <article class="tutorial-step">
             <span class="tutorial-step__number">5</span>
             <div>
-              <h3>Entenda os indicadores da análise</h3>
-              <p><strong>Mediana</strong>: valor central da amostra. <strong>P25</strong>: ponto abaixo do qual ficam os 25% mais baratos. <strong>P75</strong>: ponto abaixo do qual ficam 75% da amostra, marcando a parte alta da faixa. <strong>Mínimo</strong>: menor valor encontrado. <strong>Máximo</strong>: maior valor encontrado. <strong>Faixa</strong>: distância entre o menor e o maior valor do conjunto.</p>
+              <h3>Indicadores de análise</h3>
+              <p><strong>Mediana</strong>: valor central. <strong>P25</strong>: 25% mais baratos. <strong>P75</strong>: 75% da amostra. <strong>Faixa</strong>: min–max.</p>
             </div>
           </article>
 
           <article class="tutorial-step">
             <span class="tutorial-step__number">6</span>
             <div>
-              <h3>Leia as cores da comparação</h3>
-              <p><strong class="tone-success-text">Verde</strong> indica imóvel abaixo da faixa do grupo. <strong class="tone-warning-text">Amarelo</strong> indica imóvel dentro da média/faixa esperada. <strong class="tone-danger-text">Vermelho</strong> indica imóvel acima da faixa. Quando a amostra é muito pequena, a leitura fica neutra e deve ser tratada com cautela.</p>
+              <h3>Cores de comparação</h3>
+              <p><strong class="tone-success-text">Verde</strong> = abaixo da faixa · <strong class="tone-warning-text">Amarelo</strong> = na média · <strong class="tone-danger-text">Vermelho</strong> = acima da faixa.</p>
             </div>
           </article>
 
           <article class="tutorial-step">
             <span class="tutorial-step__number">7</span>
             <div>
-              <h3>Não confie cegamente em amostra pequena</h3>
-              <p>1 imóvel serve para rastrear. 2 imóveis já dão um norte. 3 ou mais começam a formar uma leitura mais defensável. Estatística com base fraca é maquiagem, não análise.</p>
+              <h3>Rastreamento ao longo do tempo</h3>
+              <p>Cada card mostra a data de primeiro registro e quantos dias o imóvel está sendo monitorado. Use o histórico para acompanhar variações de preço e status.</p>
             </div>
           </article>
 
           <article class="tutorial-step">
             <span class="tutorial-step__number">8</span>
             <div>
-              <h3>O erro que mais contamina a base</h3>
-              <p>Misturar no mesmo conjunto imóveis de metragens, torres, andares ou padrões muito diferentes. Isso gera mediana bonita na tela, mas inútil para decisão real.</p>
+              <h3>Não misture no mesmo conjunto</h3>
+              <p>Metragens, torres ou padrões muito diferentes contaminam a mediana. Separe-os em conjuntos distintos.</p>
             </div>
           </article>
         </div>
-</section>
+      </section>
 
+      <!-- Free plan limit bar (visível só no plano free quando próximo do limite) -->
+      <div id="plan-limit-bar" class="plan-limit-bar hidden">
+        <span id="plan-limit-text">Você usou <strong id="plan-limit-count">0</strong>/20 imóveis do plano gratuito.</span>
+        <button id="btn-upgrade-bar" class="btn-upgrade-inline" type="button">Ver Premium</button>
+      </div>
+
+      <!-- Stats -->
       <section class="stats-grid" id="stats-grid">
         <article class="stat-card">
           <span>Total</span>
@@ -110,14 +369,15 @@
         </article>
         <article class="stat-card">
           <span>Mediana geral</span>
-          <strong id="stat-median">R$ 0,00</strong>
+          <strong id="stat-median">—</strong>
         </article>
       </section>
 
+      <!-- Form -->
       <section class="panel form-panel hidden" id="form-panel">
         <div class="panel-header">
-          <h2 id="form-title">Novo imóvel manual</h2>
-          <button class="ghost-btn hidden" id="cancel-edit" type="button">Cancelar edição</button>
+          <h2 id="form-title">Novo imóvel</h2>
+          <button class="ghost-btn hidden" id="cancel-edit" type="button">Cancelar</button>
         </div>
 
         <form id="property-form" class="property-form">
@@ -136,6 +396,7 @@
                 <option value="vivareal">Viva Real</option>
                 <option value="chavesnamao">Chaves na Mão</option>
                 <option value="zapimoveis">ZAP Imóveis</option>
+                <option value="imovelweb">ImovelWeb</option>
                 <option value="outro">Outro</option>
               </select>
             </label>
@@ -146,11 +407,19 @@
             <input type="url" id="url" placeholder="https://..." required />
           </label>
 
-          <div class="field-grid field-grid--three">
+          <div class="field-grid field-grid--two">
             <label>
               <span>Preço*</span>
               <input type="number" id="price" min="0" step="0.01" placeholder="350000" required />
             </label>
+            <label>
+              <span>Área (m²)</span>
+              <input type="number" id="area" min="0" step="0.01" placeholder="68" />
+              <small class="field-help">Opcional. Habilita R$/m² nos relatórios.</small>
+            </label>
+          </div>
+
+          <div class="field-grid field-grid--two">
             <label>
               <span>Data de registro*</span>
               <input type="date" id="record-date" required />
@@ -174,16 +443,16 @@
               <select id="group-select">
                 <option value="">Selecionar conjunto comparável</option>
               </select>
-              <small class="field-help">Selecione um conjunto já cadastrado ou escolha criar um novo.</small>
+              <small class="field-help">Selecione um conjunto existente ou crie um novo.</small>
             </label>
             <label id="group-new-wrap" class="hidden">
               <span>Novo conjunto</span>
               <input type="text" id="group-key" maxlength="120" placeholder="Ex.: Cond. Parque Cuiabá · 2Q" />
-              <small class="field-help">O novo conjunto será salvo no catálogo e vai aparecer no dropdown dos próximos cadastros e edições.</small>
+              <small class="field-help">Será salvo no catálogo e aparecerá nos próximos cadastros.</small>
             </label>
             <label>
-              <span>Tipologia / arquitetura</span>
-              <input type="text" id="typology" maxlength="120" placeholder="Ex.: Torre A · 68m² · planta final 03" />
+              <span>Tipologia</span>
+              <input type="text" id="typology" maxlength="120" placeholder="Ex.: Torre A · 68m² · final 03" />
             </label>
           </div>
 
@@ -199,71 +468,210 @@
           </div>
 
           <label>
+            <span>Condomínio / edifício</span>
+            <input type="text" id="condo-name" maxlength="80" placeholder="Ex.: Residencial Chapada Pantanal" />
+            <small class="field-help">Vai para a Seleção para Cliente quando "Nome do condomínio" estiver marcado. É diferente do conjunto comparável. Em branco, o Radar tenta ler do anúncio.</small>
+          </label>
+
+          <label>
             <span>Observações</span>
-            <textarea id="notes" rows="4" placeholder="Anote o motivo do monitoramento, risco de preço, padrão da torre, andar, etc."></textarea>
+            <textarea id="notes" rows="3" placeholder="Anote o motivo do monitoramento, padrão, andar, etc."></textarea>
           </label>
 
           <div class="form-actions">
-            <button type="submit" class="primary-btn" id="save-property">Salvar imóvel</button>
+            <button type="submit" class="primary-btn" id="save-property">Salvar</button>
             <button type="button" class="ghost-btn" id="reset-form">Limpar</button>
           </div>
         </form>
       </section>
 
+      <!-- Insights -->
       <section class="panel insights-panel" id="insights-panel">
         <div class="panel-header">
-          <h2>Conjuntos comparáveis</h2>
-          <span class="section-note">Os grupos salvos aparecem mesmo com 1 imóvel. Clique no conjunto para abrir a análise local.</span>
+          <div>
+            <h2>Conjuntos comparáveis</h2>
+            <p class="section-note">Clique num conjunto para filtrar os imóveis abaixo. Clique em "Todos" para ver todos.</p>
+          </div>
         </div>
         <div id="group-list" class="group-list"></div>
-        <article id="group-detail" class="group-detail panel hidden">
-          <div class="group-detail__header">
-            <div>
-              <h3 id="group-detail-title">Selecione um conjunto</h3>
-              <p id="group-detail-meta" class="group-detail__meta"></p>
-            </div>
-            <span id="group-detail-count" class="group-card__count">0 itens</span>
+      </section>
+
+      <!-- Barra de progresso da verificação automática -->
+      <div id="verification-status" class="verification-status hidden">
+        <div class="vs-header">
+          <div>
+            <strong class="vs-title" id="vs-title">Verificando preços…</strong>
+            <span class="vs-subtitle" id="vs-subtitle"></span>
           </div>
+          <button id="vs-cancel" class="ghost-btn vs-cancel-btn" type="button">Cancelar</button>
+        </div>
+        <div class="vs-progress-track"><div class="vs-progress-fill" id="vs-progress-fill"></div></div>
+        <div class="vs-counters" id="vs-counters"></div>
+      </div>
 
-          <div class="group-detail__stats">
-            <div><span>Mediana</span><strong id="group-detail-median"></strong></div>
-            <div><span>P25</span><strong id="group-detail-p25"></strong></div>
-            <div><span>P75</span><strong id="group-detail-p75"></strong></div>
-            <div><span>Mínimo</span><strong id="group-detail-min"></strong></div>
-            <div><span>Máximo</span><strong id="group-detail-max"></strong></div>
-            <div><span>Faixa</span><strong id="group-detail-spread"></strong></div>
+      <!-- Monitoring section wrapper -->
+      <div class="monitoring-section">
+
+        <!-- Empty state -->
+        <section id="empty-state" class="empty-state">
+          <h2>Nenhum imóvel salvo</h2>
+          <p>Cadastre o primeiro anúncio para começar o monitoramento.</p>
+        </section>
+
+        <!-- Results header -->
+        <section class="results-header" id="results-header">
+          <div>
+            <h2>Imóveis monitorados</h2>
+            <p id="results-summary">0 resultados</p>
           </div>
+          <div class="pagination pagination--top">
+            <button id="prev-page-top" class="ghost-btn">←</button>
+            <span id="page-info-top" class="page-info">1 / 1</span>
+            <button id="next-page-top" class="ghost-btn">→</button>
+          </div>
+        </section>
 
-          <p id="group-detail-note" class="group-detail__note"></p>
-          <div id="group-detail-items" class="group-detail__items"></div>
-        </article>
-      </section>
-
-      <section id="empty-state" class="empty-state panel">
-        <h2>Nenhum imóvel salvo</h2>
-        <p>Cadastre manualmente o primeiro link para começar sua base de comparação.</p>
-      </section>
-
-      <section class="results-header" id="results-header">
-        <div>
-          <h2>Imóveis monitorados</h2>
-          <p id="results-summary">0 resultados</p>
+        <!-- Search + sort bar -->
+        <div class="list-search-bar hidden" id="list-search-bar">
+          <input type="text" id="list-search" class="list-search" placeholder="Buscar por ID, nome ou valor…" autocomplete="off" />
+          <button class="list-search-clear hidden" id="list-search-clear" type="button" title="Limpar busca">✕</button>
+          <select id="list-sort" class="list-sort" title="Ordenar por">
+            <option value="price-desc">Preço ↓</option>
+            <option value="price-asc">Preço ↑</option>
+            <option value="date-desc">Data ↓</option>
+            <option value="date-asc">Data ↑</option>
+            <option value="days-desc">+ Monitorados</option>
+            <option value="sqm-asc">R$/m² ↑</option>
+          </select>
+          <button id="filters-toggle" class="list-bulk-toggle" type="button" title="Filtros de busca: preço, m², quartos, bairro">Filtros</button>
+          <button id="bulk-toggle" class="list-bulk-toggle" type="button" title="Selecionar em massa">☐</button>
         </div>
-        <div class="pagination pagination--top">
-          <button id="prev-page-top" class="ghost-btn">Anterior</button>
-          <span id="page-info-top" class="page-info">Página 1 de 1</span>
-          <button id="next-page-top" class="ghost-btn">Próxima</button>
+
+        <!-- Filtros avançados (captação) -->
+        <div class="filters-panel hidden" id="filters-panel">
+          <div class="filters-grid">
+            <label><span>Preço mín.</span><input type="number" id="flt-price-min" min="0" step="10000" placeholder="R$" /></label>
+            <label><span>Preço máx.</span><input type="number" id="flt-price-max" min="0" step="10000" placeholder="R$" /></label>
+            <label><span>Área mín.</span><input type="number" id="flt-area-min" min="0" step="5" placeholder="m²" /></label>
+            <label><span>Área máx.</span><input type="number" id="flt-area-max" min="0" step="5" placeholder="m²" /></label>
+            <label><span>Quartos</span>
+              <select id="flt-bedrooms"><option value="0">Qualquer</option><option value="1">1+</option><option value="2">2+</option><option value="3">3+</option><option value="4">4+</option></select>
+            </label>
+            <label><span>Vagas</span>
+              <select id="flt-parking"><option value="0">Qualquer</option><option value="1">1+</option><option value="2">2+</option><option value="3">3+</option></select>
+            </label>
+            <label><span>Tipo</span><select id="flt-type"><option value="">Todos</option></select></label>
+            <label><span>Portal</span>
+              <select id="flt-portal">
+                <option value="">Todos</option><option value="olx">OLX</option><option value="vivareal">Viva Real</option>
+                <option value="zapimoveis">ZAP Imóveis</option><option value="chavesnamao">Chaves na Mão</option>
+                <option value="imovelweb">ImovelWeb</option><option value="manual">Manual</option>
+              </select>
+            </label>
+            <label class="filters-grid__wide"><span>Bairro, cidade ou condomínio</span><input type="text" id="flt-place" maxlength="80" placeholder="Ex.: Jardim Itália" /></label>
+          </div>
+          <div class="filters-actions">
+            <span id="filters-summary" class="section-note"></span>
+            <button class="ghost-btn" id="filters-clear" type="button">Limpar filtros</button>
+            <button class="primary-btn" id="filters-to-selection" type="button">Montar seleção com estes</button>
+          </div>
         </div>
-      </section>
 
-      <section id="list" class="list"></section>
+        <!-- Status filter chips -->
+        <div class="status-filter-bar hidden" id="status-filter-bar">
+          <button class="status-filter-chip is-active" data-status="" type="button">Todos</button>
+          <button class="status-filter-chip" data-status="active" type="button">Ativos</button>
+          <button class="status-filter-chip" data-status="price_changed" type="button">Alterado</button>
+          <button class="status-filter-chip" data-status="removed" type="button">Removido</button>
+          <button class="status-filter-chip" data-status="sold" type="button">Vendido</button>
+          <button class="status-filter-chip" data-status="paused" type="button">Pausado</button>
+          <button class="status-filter-chip" data-status="excluded" type="button">Excluído</button>
+        </div>
 
-      <section class="pagination pagination--bottom" id="pagination-bottom">
-        <button id="prev-page-bottom" class="ghost-btn">Anterior</button>
-        <span id="page-info-bottom" class="page-info">Página 1 de 1</span>
-        <button id="next-page-bottom" class="ghost-btn">Próxima</button>
-      </section>
+        <!-- Bulk action bar -->
+        <div class="bulk-bar hidden" id="bulk-bar">
+          <span id="bulk-count" class="bulk-count">0 selecionados</span>
+          <div class="bulk-actions">
+            <button class="ghost-btn bulk-status-btn" type="button" data-status="active">→ Ativo</button>
+            <button class="ghost-btn bulk-status-btn" type="button" data-status="sold">→ Vendido</button>
+            <button class="ghost-btn bulk-status-btn" type="button" data-status="removed">→ Removido</button>
+            <button class="ghost-btn" id="bulk-to-selection" type="button">Seleção p/ cliente</button>
+            <button class="ghost-btn" id="bulk-csv" type="button">⬇ CSV</button>
+            <button class="danger-btn" id="bulk-delete" type="button">🗑 Excluir</button>
+          </div>
+        </div>
 
+        <!-- List -->
+        <section id="list" class="list"></section>
+
+        <!-- Pagination bottom -->
+        <section class="pagination pagination--bottom" id="pagination-bottom">
+          <button id="prev-page-bottom" class="ghost-btn">←</button>
+          <span id="page-info-bottom" class="page-info">1 / 1</span>
+          <button id="next-page-bottom" class="ghost-btn">→</button>
+        </section>
+
+      </div>
+
+      <!-- Chart modal -->
+      <div id="chart-modal" class="chart-modal hidden" role="dialog" aria-modal="true">
+        <div class="chart-modal__box">
+          <div class="chart-modal__header">
+            <h2 id="chart-modal-title">Evolução de preços</h2>
+            <button id="chart-modal-close" class="ghost-btn" type="button">✕ Fechar</button>
+          </div>
+          <div id="chart-modal-body" class="chart-modal__body"></div>
+        </div>
+      </div>
+
+      <!-- Modal de upgrade (overlay) -->
+      <div id="upgrade-modal" class="upgrade-modal hidden" role="dialog" aria-modal="true">
+        <div class="upgrade-modal__box">
+          <h2>Limite do plano gratuito</h2>
+          <p id="upgrade-modal-msg">Você atingiu o limite de 20 imóveis.</p>
+          <p class="upgrade-modal__sub">No plano <strong>Premium</strong> você tem acesso ilimitado e relatórios completos.</p>
+          <div class="upgrade-modal__actions">
+            <a id="btn-upgrade-mp" href="#" target="_blank" class="primary-btn">Assinar via Mercado Pago</a>
+            <button id="btn-upgrade-close" class="ghost-btn" type="button">Fechar</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal de confirmação genérico -->
+      <div id="confirm-modal" class="confirm-modal hidden" role="dialog" aria-modal="true">
+        <div class="confirm-modal__box">
+          <h2 id="confirm-modal-title">Confirmar ação</h2>
+          <p id="confirm-modal-msg"></p>
+          <div class="confirm-modal__actions">
+            <button id="confirm-modal-cancel" class="ghost-btn" type="button">Cancelar</button>
+            <button id="confirm-modal-ok" class="danger-btn" type="button">Confirmar</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Container de toasts -->
+      <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+      <!-- Backup / Migração -->
+      <div class="backup-bar">
+        <span class="backup-bar__label">Backup dos dados</span>
+        <div class="backup-bar__actions">
+          <button id="export-json" class="ghost-btn" type="button">⬇ JSON</button>
+          <button id="export-csv" class="ghost-btn" type="button">⬇ CSV</button>
+          <label class="ghost-btn backup-import-label">
+            ⬆ Importar JSON
+            <input type="file" id="import-json" accept=".json" class="hidden" />
+          </label>
+        </div>
+      </div>
+
+      <!-- Aviso de armazenamento local -->
+      <div class="storage-notice">
+        <span class="storage-notice__icon">⚠️</span>
+        <p>Os imóveis são salvos <strong>localmente neste navegador</strong>. Reinstalar o Chrome, limpar dados do navegador ou trocar de computador apaga os registros. Exporte um backup regularmente pelo botão de exportação.</p>
+      </div>
+
+      <!-- Footer -->
       <footer class="app-footer panel">
         <a class="footer-brand" href="https://joaovictorvieira.com.br" target="_blank" rel="noopener noreferrer">
           <img src="../assets/logo-jvv-footer.png" alt="Logo AGÊNCIA JVV" class="footer-logo" />
@@ -272,8 +680,9 @@
       </footer>
     </div>
 
+    <!-- Group card template -->
     <template id="group-card-template">
-      <article class="group-card panel">
+      <article class="group-card">
         <div class="group-card__top">
           <div>
             <h3 class="group-card__title"></h3>
@@ -285,33 +694,66 @@
           <div><span>Mediana</span><strong class="group-median"></strong></div>
           <div><span>P25</span><strong class="group-p25"></strong></div>
           <div><span>P75</span><strong class="group-p75"></strong></div>
+          <div><span>Mínimo</span><strong class="group-min"></strong></div>
+          <div><span>Máximo</span><strong class="group-max"></strong></div>
+          <div><span>Faixa</span><strong class="group-spread"></strong></div>
         </div>
+        <div class="group-card__footer">
+          <button class="group-chart-btn" type="button" title="Ver gráfico de evolução de preços">📈 Gráfico</button>
+          <button class="group-verify-btn" type="button" title="Verificar preços dos imóveis deste conjunto">🔄 Verificar</button>
+          <button class="group-delete-btn" type="button" title="Excluir todos os imóveis deste conjunto">🗑 Excluir</button>
+        </div>
+        <div class="group-card__notes-wrap hidden">
+          <textarea class="group-notes-input" rows="2" placeholder="Notas sobre este conjunto…" maxlength="500"></textarea>
+          <button class="group-notes-save ghost-btn" type="button">Salvar nota</button>
+        </div>
+        <button class="group-notes-toggle" type="button" title="Notas do conjunto">📝 Notas</button>
       </article>
     </template>
 
+    <!-- Property card template (list row) -->
     <template id="property-card-template">
-      <article class="property-card panel">
+      <article class="property-card">
+
+        <!-- Bulk checkbox (visible only in bulk mode) -->
+        <input type="checkbox" class="property-bulk-cb hidden" aria-label="Selecionar" />
+
+        <!-- Collapsed: 2-row summary -->
         <div class="property-card__summary">
-          <div class="property-card__main">
+
+          <!-- Row 1: title block + preço -->
+          <div class="row-primary">
+            <img class="property-thumb hidden" alt="" loading="lazy" referrerpolicy="no-referrer" />
+            <div class="property-title-block">
+              <h3 class="property-title"></h3>
+              <span class="property-tagline"></span>
+            </div>
+            <div class="property-price-block">
+              <span class="property-price-prev hidden"></span>
+              <strong class="property-price"></strong>
+              <span class="property-price-sqm hidden"></span>
+              <span class="property-date"></span>
+            </div>
+          </div>
+
+          <!-- Row 2: badges + ações em ícones -->
+          <div class="row-meta">
             <div class="property-topline">
               <span class="portal-badge"></span>
               <button class="group-badge hidden" type="button"></button>
               <span class="status-badge"></span>
+              <span class="price-delta hidden"></span>
             </div>
-            <h3 class="property-title"></h3>
-            <p class="property-tagline"></p>
-          </div>
-          <div class="property-card__numbers">
-            <strong class="property-price"></strong>
-            <span class="property-date"></span>
-          </div>
-          <div class="property-card__quick-actions">
-            <a class="link-btn open-link" target="_blank" rel="noopener noreferrer">Link</a>
-            <button class="ghost-btn quick-edit-btn" type="button">Editar</button>
-            <button class="ghost-btn expand-btn" type="button">Abrir</button>
+            <div class="property-card__quick-actions">
+              <span class="monitoring-days"></span>
+              <a class="icon-btn open-link" title="Abrir anúncio" target="_blank" rel="noopener noreferrer">↗</a>
+              <button class="icon-btn quick-edit-btn" title="Editar" type="button">✏</button>
+              <button class="icon-btn expand-btn" title="Expandir" type="button">⤢</button>
+            </div>
           </div>
         </div>
 
+        <!-- Expanded: details -->
         <div class="property-card__details hidden">
           <div class="detail-grid">
             <div>
@@ -319,22 +761,22 @@
               <strong class="property-location"></strong>
             </div>
             <div>
-              <span class="meta-label">Última edição</span>
-              <strong class="property-updated"></strong>
+              <span class="meta-label">Tipologia</span>
+              <strong class="property-typology"></strong>
             </div>
             <div>
               <span class="meta-label">Conjunto comparável</span>
               <strong class="property-group"></strong>
             </div>
             <div>
-              <span class="meta-label">Tipologia</span>
-              <strong class="property-typology"></strong>
+              <span class="meta-label">Última edição</span>
+              <strong class="property-updated"></strong>
             </div>
           </div>
 
           <section class="comparable-box hidden">
             <div class="comparable-box__header">
-              <h4>Comparativo</h4>
+              <h4>Comparativo do conjunto</h4>
               <span class="estimation-chip"></span>
             </div>
             <div class="comparable-grid">
@@ -349,7 +791,7 @@
           <p class="property-notes"></p>
 
           <details class="history-box">
-            <summary>Histórico</summary>
+            <summary>Histórico de alterações</summary>
             <div class="history-content"></div>
           </details>
 
@@ -364,6 +806,8 @@
             <button data-status="price_changed" class="status-chip">Preço alterado</button>
             <button data-status="removed" class="status-chip">Removido</button>
             <button data-status="sold" class="status-chip">Vendido</button>
+            <button data-status="excluded" class="status-chip">Excluído</button>
+            <button data-status="paused" class="status-chip">Pausado</button>
           </div>
         </div>
       </article>
