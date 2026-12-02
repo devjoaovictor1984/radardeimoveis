@@ -8,7 +8,7 @@
    template novo, porque o template só enxerga o card sanitizado.
    ═══════════════════════════════════════════════════════════ */
 
-import { PROPERTY_TYPE_LABELS, normalizeProperty, normalizeText } from '../shared/property.js';
+import { PROPERTY_TYPE_LABELS, commercialStatus, normalizeProperty, normalizeText } from '../shared/property.js';
 import { PLAN_LIMITS } from '../firebase/config.js';
 import { buildDuplicateIndex } from './lib.js';
 
@@ -24,7 +24,13 @@ export const DEFAULT_SELECTION_OPTIONS = Object.freeze({
   showCondoFee: true,
   showListingAge: false,
   depreciationRate: 0,  // % aplicado sobre o preço para o "valor sugerido" (0 = não mostra)
+  includeUnavailable: false, // vendidos/retirados não aparecem como oportunidade disponível
 });
+
+/** Só imóveis em oferta são oportunidades para o cliente. */
+export function isAvailableForClient(item) {
+  return commercialStatus(item) === 'offer';
+}
 
 /**
  * Remove anúncios duplicados (mesmo imóvel em imobiliárias diferentes), com o mesmo
@@ -173,8 +179,10 @@ export function buildSelectionModel({ selection, items, mode = 'client', plan = 
   // Mesma consolidação de duplicados do relatório analista (senão a seleção conta a mais)
   const { ids, removed: duplicateCount } = dedupeSelectionIds(rawIds, items);
   // normalizeProperty preenche recordDate vazio com hoje; mantém o original para não inventar a idade
-  const found = ids.map((id) => byId.get(id)).filter(Boolean)
-    .map((item) => ({ ...normalizeProperty(item), recordDate: item.recordDate || '' }));
+  const existing = ids.map((id) => byId.get(id)).filter(Boolean);
+  // Vendidos, retirados e desconsiderados não são oportunidades disponíveis
+  const available = options.includeUnavailable ? existing : existing.filter(isAvailableForClient);
+  const found = available.map((item) => ({ ...normalizeProperty(item), recordDate: item.recordDate || '' }));
   const limit = isPremium ? Infinity : SELECTION_FREE_LIMIT;
   const visible = found.slice(0, limit);
   const notes = selection.notes || {};
@@ -201,7 +209,8 @@ export function buildSelectionModel({ selection, items, mode = 'client', plan = 
       priceMax: prices.length ? Math.max(...prices) : 0,
       medianSqm,
     },
-    missingCount: ids.length - found.length,
+    missingCount: ids.length - existing.length,
+    unavailableCount: existing.length - available.length,
     duplicateCount,
     lockedCount: found.length - visible.length,
   };

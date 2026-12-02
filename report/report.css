@@ -696,3 +696,14 @@ h1,h2,h3,h4,p { margin: 0; }
   .plan-notice { display: none !important; }
   .doc-locked__blur { filter: none; }
 }
+
+/* ── Ofertas × transações efetivadas (v1.6) ─────────────────── */
+.market-compare{margin:10px 0;border:1px solid #d1fae5;background:#f0fdf4;border-radius:10px;padding:10px 12px;break-inside:avoid}
+.market-compare__title{font-weight:800;font-size:12px;color:#14532d;margin-bottom:6px}
+.market-compare__table{width:100%;border-collapse:collapse;font-size:11px}
+.market-compare__table th,.market-compare__table td{padding:4px 6px;border-bottom:1px solid #dcfce7;text-align:right}
+.market-compare__table tbody th{text-align:left;font-weight:600;color:#334155}
+.market-compare__table thead th{font-size:10px;text-transform:uppercase;letter-spacing:.05em}
+.mc-offer{color:#1d4ed8}.mc-sold{color:#15803d}
+.market-compare__note{font-size:10.5px;color:#334155;margin-top:6px;line-height:1.45}
+.cell-sold{color:#15803d}

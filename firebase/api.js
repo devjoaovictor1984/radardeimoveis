@@ -2,11 +2,12 @@
  * Firebase REST API — sem SDK.
  * Usa chrome.identity para Google Auth + Firestore REST para plano do usuário.
  */
-import { FIREBASE_CONFIG, ENDPOINTS, MERCADO_PAGO_FALLBACK_URL, BACKEND_ENABLED } from './config.js';
+import { FIREBASE_CONFIG, ENDPOINTS, MERCADO_PAGO_FALLBACK_URL, BACKEND_ENABLED, GOOGLE_WEB_CLIENT_ID } from './config.js';
 
 const { apiKey, projectId } = FIREBASE_CONFIG;
 const IDENTITY = `https://identitytoolkit.googleapis.com/v1/accounts`;
-const FIRESTORE = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents`;
+const DOCS_ROOT = `projects/${projectId}/databases/(default)/documents`;
+const FIRESTORE = `https://firestore.googleapis.com/v1/${DOCS_ROOT}`;
 
 // ── Auth ──────────────────────────────────────────────────────
 
@@ -15,7 +16,7 @@ const FIRESTORE = `https://firestore.googleapis.com/v1/projects/${projectId}/dat
  * Retorna { idToken, localId (uid), email, displayName }.
  */
 export async function signInWithGoogle() {
-  const googleToken = await _getGoogleToken();
+  const googleToken = await _getGoogleTokenForLogin();
 
   const res = await fetch(`${IDENTITY}:signInWithIdp?key=${apiKey}`, {
     method: 'POST',
@@ -53,6 +54,71 @@ export async function signOut() {
   // Limpa TODOS os tokens cacheados (mais confiável que removeCachedAuthToken)
   await new Promise((resolve) => {
     chrome.identity.clearAllCachedAuthTokens(resolve);
+  });
+}
+
+/**
+ * Token do Google para o login. Primeiro tenta a tela "Escolha uma conta"
+ * (o usuário pode entrar com qualquer conta Google, não só a do perfil do
+ * Chrome). Se ela falhar por configuração, cai no getAuthToken antigo.
+ * Cancelar a tela NÃO cai no fallback: cancela o login.
+ */
+async function _getGoogleTokenForLogin() {
+  if (!GOOGLE_WEB_CLIENT_ID || !chrome.identity?.launchWebAuthFlow) return _getGoogleToken();
+  try {
+    return await _getGoogleTokenWithChooser();
+  } catch (err) {
+    if (err?.cancelled) throw new Error('Login cancelado.');
+    console.warn('[Radar] escolha de conta indisponível, usando a conta do Chrome:', err?.message);
+    return _getGoogleToken();
+  }
+}
+
+export function buildGoogleAuthUrl({ clientId, redirectUri, state }) {
+  const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  url.searchParams.set('client_id', clientId);
+  url.searchParams.set('response_type', 'token');
+  url.searchParams.set('redirect_uri', redirectUri);
+  url.searchParams.set('scope', 'openid email profile');
+  url.searchParams.set('prompt', 'select_account');
+  url.searchParams.set('state', state);
+  return url.toString();
+}
+
+/** Lê o access_token do fragmento da URL de retorno. Lança erro se faltar ou se o state não bater. */
+export function parseGoogleAuthRedirect(responseUrl, expectedState) {
+  const hash = new URL(responseUrl).hash.replace(/^#/, '');
+  const params = new URLSearchParams(hash);
+  if (params.get('error')) throw new Error(`Google: ${params.get('error')}`);
+  if (params.get('state') !== expectedState) throw new Error('state inválido');
+  const token = params.get('access_token');
+  if (!token) throw new Error('Google não devolveu access_token');
+  return token;
+}
+
+function _getGoogleTokenWithChooser() {
+  const state = crypto.getRandomValues(new Uint32Array(4)).join('-');
+  const url = buildGoogleAuthUrl({
+    clientId: GOOGLE_WEB_CLIENT_ID,
+    redirectUri: chrome.identity.getRedirectURL(),
+    state,
+  });
+  return new Promise((resolve, reject) => {
+    chrome.identity.launchWebAuthFlow({ url, interactive: true }, (responseUrl) => {
+      const lastError = chrome.runtime.lastError?.message || '';
+      if (lastError || !responseUrl) {
+        // Fechar a janela ou "Cancelar" chega aqui como "did not approve"/"closed".
+        const err = new Error(lastError || 'sem resposta');
+        err.cancelled = /did not approve|closed|cancel/i.test(lastError);
+        reject(err);
+        return;
+      }
+      try {
+        resolve(parseGoogleAuthRedirect(responseUrl, state));
+      } catch (e) {
+        reject(e);
+      }
+    });
   });
 }
 
@@ -240,6 +306,15 @@ export async function adminListUsers(idToken, limit = 300) {
         role:        f.role?.stringValue        || '',
         createdAt:   f.createdAt?.stringValue   || '',
         lastSeenAt:  f.lastSeenAt?.stringValue  || '',
+        cpfLast2:    f.cpfLast2?.stringValue    || '',
+        trialUsed:   intField(f.trialUsed, 0),
+        trialLimit:  intField(f.trialLimit, null),
+        planOverride:    f.planOverride?.stringValue    || '',
+        planSource:      f.planSource?.stringValue      || '',
+        planReason:      f.planReason?.stringValue      || '',
+        mpStatus:        f.mpStatus?.stringValue        || '',
+        mpNextPaymentAt: f.mpNextPaymentAt?.stringValue || '',
+        mpPayerEmail:    f.mpPayerEmail?.stringValue    || '',
       };
     });
 }
@@ -259,6 +334,228 @@ export async function adminUpdateUserPlan(targetUid, plan, idToken) {
     throw new Error(e?.error?.message || `HTTP ${res.status}`);
   }
   return { ok: true };
+}
+
+/**
+ * Decisão manual do admin sobre o plano (somente admin):
+ *   'premium' | 'free'  fixa o plano, ignorando o pagamento
+ *   'auto'              volta a seguir o Mercado Pago
+ * Passa pelo backend, que recalcula o plano com as mesmas regras do
+ * webhook. Com o backend desligado, grava 'plan' direto (modo manual).
+ * Retorna { plan, planOverride, planSource, planReason }.
+ */
+export async function adminSetPlanMode(targetUid, mode, idToken) {
+  if (!BACKEND_ENABLED) {
+    const plan = mode === 'premium' ? 'premium' : 'free';
+    await adminUpdateUserPlan(targetUid, plan, idToken);
+    return { plan, planOverride: '', planSource: 'manual', planReason: 'override' };
+  }
+  const res = await fetch(ENDPOINTS.adminPlan, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${idToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'set-mode', uid: targetUid, mode }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+  const u = data.user || {};
+  return {
+    plan: u.plan,
+    planOverride: u.planOverride || '',
+    planSource: u.planSource || '',
+    planReason: u.planReason || '',
+  };
+}
+
+/**
+ * Define quantos laudos gratuitos o usuário tem (somente admin).
+ * Usado para cortesia: "+1 laudo" no painel admin.
+ */
+export async function adminSetTrialLimit(targetUid, trialLimit, idToken) {
+  const url = `${FIRESTORE}/users/${targetUid}?key=${apiKey}&updateMask.fieldPaths=trialLimit`;
+  const res = await fetch(url, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${idToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: { trialLimit: { integerValue: String(Math.max(0, Math.round(trialLimit))) } } }),
+  });
+  if (!res.ok) {
+    const e = await res.json().catch(() => ({}));
+    throw new Error(e?.error?.message || `HTTP ${res.status}`);
+  }
+  return { ok: true };
+}
+
+// ── Free verificado (CPF) e laudos numerados ───────────────────
+//  Tudo é imposto pelas regras do Firestore (firestore.rules), sem
+//  Cloud Functions: cada operação é um commit atômico cujas escritas
+//  as regras validam juntas (getAfter/existsAfter).
+
+function intField(field, fallback) {
+  if (!field) return fallback;
+  const n = Number(field.integerValue ?? field.doubleValue);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export function toFields(obj) {
+  const fields = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value === undefined || value === null || value === '') continue;
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) continue;
+      fields[key] = Number.isInteger(value) ? { integerValue: String(value) } : { doubleValue: value };
+    } else if (typeof value === 'boolean') {
+      fields[key] = { booleanValue: value };
+    } else {
+      fields[key] = { stringValue: String(value) };
+    }
+  }
+  return fields;
+}
+
+async function commit(writes, idToken) {
+  let res;
+  try {
+    res = await fetch(`${FIRESTORE}:commit?key=${apiKey}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${idToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ writes }),
+    });
+  } catch {
+    return { ok: false, status: 0, body: {} };
+  }
+  const body = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, body };
+}
+
+function commitError(result, fallback) {
+  const err = new Error(fallback);
+  err.status = result.status;
+  err.detail = result.body?.error?.message || '';
+  if (result.status === 0) err.message = 'Sem conexão com o servidor. Verifique a internet e tente de novo.';
+  if (result.status === 401) err.message = 'Sua sessão expirou. Saia e entre de novo com o Google.';
+  return err;
+}
+
+/**
+ * Lê o perfil completo do usuário: plano, papel, CPF e créditos.
+ * Mesmo contrato de erro de fetchUserPlan: 404 → perfil free vazio,
+ * outras falhas lançam (o chamador mantém o cache).
+ */
+export async function fetchUserProfile(uid, idToken) {
+  const res = await fetch(`${FIRESTORE}/users/${uid}?key=${apiKey}`, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  if (res.status === 404) {
+    return { plan: 'free', role: '', cpfVerified: false, cpfLast2: '', trialUsed: 0, trialLimit: null };
+  }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.error?.message || `Firestore HTTP ${res.status}`);
+  }
+  const f = (await res.json()).fields || {};
+  return {
+    plan:        f.plan?.stringValue || 'free',
+    role:        f.role?.stringValue || '',
+    cpfVerified: Boolean(f.cpfHash?.stringValue),
+    cpfLast2:    f.cpfLast2?.stringValue || '',
+    trialUsed:   intField(f.trialUsed, 0),
+    trialLimit:  intField(f.trialLimit, null),
+  };
+}
+
+/**
+ * Vincula um CPF à conta. O CPF vai só como hash — o número nunca sai
+ * do navegador. Atômico: cria cpf_index/{hash} e grava o hash no
+ * usuário; se o índice já existe (CPF de outra conta), o commit
+ * inteiro é recusado.
+ *
+ * @returns {Promise<{ ok: true } | { ok: false, reason: 'cpf-in-use'|'already-verified'|'error', message: string }>}
+ */
+/** Escritas do commit de vínculo de CPF (exportado para o teste das regras). */
+export function buildRegisterCpfWrites(uid, { hash, last2 }, root = DOCS_ROOT) {
+  return [
+    {
+      update: { name: `${root}/cpf_index/${hash}`, fields: toFields({ uid }) },
+      updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+      currentDocument: { exists: false },
+    },
+    {
+      update: { name: `${root}/users/${uid}`, fields: toFields({ cpfHash: hash, cpfLast2: last2 }) },
+      updateMask: { fieldPaths: ['cpfHash', 'cpfLast2'] },
+      updateTransforms: [{ fieldPath: 'cpfVerifiedAt', setToServerValue: 'REQUEST_TIME' }],
+      currentDocument: { exists: true },
+    },
+  ];
+}
+
+/** Escritas do commit de emissão de laudo (exportado para o teste das regras). */
+export function buildIssueReportWrites(uid, { reportId, kind, trialUsed, pub = {} }, root = DOCS_ROOT) {
+  const writes = [
+    {
+      update: {
+        name: `${root}/reports/${reportId}`,
+        fields: toFields({ ...pub, uid, kind, type: 'appraisal' }),
+      },
+      updateTransforms: [{ fieldPath: 'issuedAt', setToServerValue: 'REQUEST_TIME' }],
+      currentDocument: { exists: false },
+    },
+  ];
+  if (kind === 'trial') {
+    writes.push({
+      update: {
+        name: `${root}/users/${uid}`,
+        fields: toFields({ trialUsed: (Number(trialUsed) || 0) + 1, lastReportId: reportId }),
+      },
+      updateMask: { fieldPaths: ['trialUsed', 'lastReportId'] },
+      currentDocument: { exists: true },
+    });
+  }
+  return writes;
+}
+
+export async function registerCpf(uid, { hash, last2 }, idToken) {
+  const result = await commit(buildRegisterCpfWrites(uid, { hash, last2 }), idToken);
+  if (result.ok) return { ok: true };
+
+  if (result.status === 0 || result.status === 401 || result.status >= 500) {
+    return { ok: false, reason: 'error', message: commitError(result, 'Não foi possível verificar o CPF agora. Tente de novo em instantes.').message };
+  }
+
+  // Recusado pelas regras: ou esta conta já tem CPF, ou o CPF é de outra conta.
+  try {
+    const profile = await fetchUserProfile(uid, idToken);
+    if (profile.cpfVerified) {
+      return { ok: false, reason: 'already-verified', message: 'Esta conta já tem um CPF vinculado.' };
+    }
+  } catch { /* segue */ }
+  return {
+    ok: false,
+    reason: 'cpf-in-use',
+    message: 'Este CPF já está vinculado a outra conta do Radar de Imóveis. Entre com a conta Google usada no cadastro ou fale com o suporte.',
+  };
+}
+
+/**
+ * Registra um laudo emitido (o número fica verificável publicamente).
+ *
+ * - kind 'premium': só cria reports/{id} (as regras conferem o plano).
+ * - kind 'trial':   cria reports/{id} E incrementa users/{uid}.trialUsed
+ *                   no mesmo commit. As regras só aceitam se o CPF está
+ *                   verificado, ainda há crédito e o incremento é +1.
+ *
+ * `pub` aparece na página de verificação: só o que já está impresso no laudo.
+ * @returns {Promise<{ reportId: string, issuedAt: string }>}
+ */
+export async function issueReport(uid, { reportId, kind, trialUsed, pub = {} }, idToken) {
+  const result = await commit(buildIssueReportWrites(uid, { reportId, kind, trialUsed, pub }), idToken);
+  if (result.ok) {
+    return { reportId, issuedAt: result.body?.commitTime || new Date().toISOString() };
+  }
+  throw commitError(
+    result,
+    kind === 'trial'
+      ? 'Não foi possível usar o laudo gratuito. Os créditos podem ter sido usados em outro computador: feche e abra o painel para atualizar.'
+      : 'Não foi possível registrar o laudo. Confira se o plano Premium está ativo.'
+  );
 }
 
 // ── Backend de assinaturas ─────────────────────────────────────

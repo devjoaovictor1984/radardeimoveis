@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Verificar laudo — Radar de Imóveis</title>
+<style>
+  :root{
+    --bg:#f4f6f9; --card:#ffffff; --ink:#102a43; --muted:#5b6b80; --line:#dde3ea;
+    --ok:#15803d; --ok-bg:#ecfdf3; --bad:#b91c1c; --bad-bg:#fef2f2; --warn:#a16207; --warn-bg:#fefce8;
+    --accent:#C8872B;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#0f1115; --card:#171a21; --ink:#e8eaed; --muted:#9aa3b2; --line:#262b36;
+      --ok:#4ade80; --ok-bg:#0f2a1a; --bad:#f87171; --bad-bg:#2a1212; --warn:#facc15; --warn-bg:#2a250d;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#0f1115; --card:#171a21; --ink:#e8eaed; --muted:#9aa3b2; --line:#262b36;
+    --ok:#4ade80; --ok-bg:#0f2a1a; --bad:#f87171; --bad-bg:#2a1212; --warn:#facc15; --warn-bg:#2a250d;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+       background:var(--bg);color:var(--ink);padding:32px 16px}
+  main{max-width:520px;margin:0 auto}
+  .brand{font-weight:800;color:var(--accent);letter-spacing:.02em;margin-bottom:18px}
+  h1{font-size:22px;margin:0 0 6px}
+  .sub{color:var(--muted);margin:0 0 20px}
+  form{display:flex;gap:8px;margin-bottom:20px}
+  input{flex:1;min-width:0;font:600 16px/1 ui-monospace,Consolas,monospace;letter-spacing:.06em;text-transform:uppercase;
+        padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+  button{font:700 14px/1 inherit;padding:0 18px;border-radius:10px;border:0;background:var(--accent);color:#fff;cursor:pointer}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+  .status{display:flex;gap:10px;align-items:center;font-weight:800;font-size:16px;padding:12px 14px;border-radius:10px;margin-bottom:16px}
+  .status--ok{background:var(--ok-bg);color:var(--ok)}
+  .status--bad{background:var(--bad-bg);color:var(--bad)}
+  .status--warn{background:var(--warn-bg);color:var(--warn)}
+  dl{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:0}
+  dt{color:var(--muted);font-size:13px}
+  dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+  .note{color:var(--muted);font-size:12.5px;margin:16px 0 0}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+  <div class="brand">Radar de Imóveis</div>
+  <h1>Verificar laudo de avaliação</h1>
+  <p class="sub">Digite o número impresso no laudo (ex.: RI-7K3P-9QXA) ou aponte a câmera para o QR code do documento.</p>
+
+  <form id="form" autocomplete="off">
+    <input id="code" name="code" placeholder="RI-XXXX-XXXX" maxlength="14" aria-label="Número do laudo">
+    <button type="submit">Verificar</button>
+  </form>
+
+  <div id="result" class="card hidden" aria-live="polite"></div>
+</main>
+
+<script type="module">
+  const API_KEY = 'AIzaSyBVvRDw7t8GMMaUU4zY-SThxMG_MnT8eq8';
+  const PROJECT = 'radar-de-imoveis';
+  const BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/reports/`;
+  const PATTERN = /^RI-[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/;
+
+  const $ = (id) => document.getElementById(id);
+  const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+
+  function normalize(value) {
+    const raw = String(value || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+    const body = raw.startsWith('RI') ? raw.slice(2) : raw;
+    if (body.length !== 8) return '';
+    const id = `RI-${body.slice(0, 4)}-${body.slice(4)}`;
+    return PATTERN.test(id) ? id : '';
+  }
+
+  function field(f, key) {
+    const v = f[key];
+    if (!v) return '';
+    return v.stringValue ?? v.integerValue ?? v.doubleValue ?? v.timestampValue ?? (v.booleanValue ? 'true' : '');
+  }
+
+  function show(status, tone, rows = [], note = '') {
+    const box = $('result');
+    box.replaceChildren();
+    const s = document.createElement('div');
+    s.className = `status status--${tone}`;
+    s.textContent = status;
+    box.append(s);
+    if (rows.length) {
+      const dl = document.createElement('dl');
+      for (const [k, v] of rows) {
+        if (!v) continue;
+        const dt = document.createElement('dt'); dt.textContent = k;
+        const dd = document.createElement('dd'); dd.textContent = v;
+        dl.append(dt, dd);
+      }
+      box.append(dl);
+    }
+    if (note) {
+      const p = document.createElement('p'); p.className = 'note'; p.textContent = note;
+      box.append(p);
+    }
+    box.classList.remove('hidden');
+  }
+
+  async function verify(id) {
+    show('Consultando…', 'warn');
+    let res;
+    try {
+      res = await fetch(`${BASE}${encodeURIComponent(id)}?key=${API_KEY}`);
+    } catch {
+      show('Sem conexão. Tente de novo.', 'warn');
+      return;
+    }
+    if (res.status === 404) {
+      show(`✕ Laudo ${id} não encontrado`, 'bad', [], 'Confira se o número foi digitado corretamente. Um laudo sem registro aqui não foi emitido pelo Radar de Imóveis.');
+      return;
+    }
+    if (!res.ok) {
+      show('Não foi possível consultar agora. Tente de novo em instantes.', 'warn');
+      return;
+    }
+    const f = (await res.json()).fields || {};
+    const revoked = field(f, 'revoked') === 'true';
+    const issued = field(f, 'issuedAt');
+    const area = Number(field(f, 'area'));
+    const value = Number(field(f, 'value'));
+    const place = [field(f, 'neighborhood'), field(f, 'city')].filter(Boolean).join(', ');
+    const broker = [field(f, 'brokerName'), field(f, 'brokerCreci') ? `CRECI ${field(f, 'brokerCreci')}` : ''].filter(Boolean).join(' · ');
+    const rows = [
+      ['Número', id],
+      ['Emitido em', issued ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long', timeStyle: 'short' }).format(new Date(issued)) : ''],
+      ['Imóvel', field(f, 'title')],
+      ['Localização', place],
+      ['Área', area > 0 ? `${area.toLocaleString('pt-BR')} m²` : ''],
+      ['Valor estimado', value > 0 ? brl.format(value) : ''],
+      ['Profissional', broker],
+      ['Edição', field(f, 'kind') === 'trial' ? 'Plano gratuito' : 'Premium'],
+    ];
+    if (revoked) {
+      show(`⚠ Laudo ${id} cancelado`, 'bad', rows, 'Este laudo foi cancelado e não deve ser considerado.');
+      return;
+    }
+    show(`✓ Laudo autêntico`, 'ok', rows,
+      'Os dados acima foram registrados no momento da emissão. Se o documento que você recebeu mostra outros valores, ele foi alterado depois de emitido.');
+  }
+
+  function fromUrl() {
+    const fromPath = decodeURIComponent(location.pathname.split('/').filter(Boolean).pop() || '');
+    const fromQuery = new URLSearchParams(location.search).get('id') || '';
+    return normalize(fromQuery || (fromPath === 'v' ? '' : fromPath));
+  }
+
+  $('form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const id = normalize($('code').value);
+    if (!id) { show('Número inválido. O formato é RI-XXXX-XXXX.', 'warn'); return; }
+    $('code').value = id;
+    history.replaceState(null, '', `/v/${id}`);
+    verify(id);
+  });
+
+  const initial = fromUrl();
+  if (initial) { $('code').value = initial; verify(initial); }
+</script>
+</body>
+</html>

@@ -144,6 +144,14 @@ function cleanPlace(value) {
     .trim();
 }
 
+const STREET_PREFIX = /^(rua|r\.|avenida|av\.?|rodovia|rod\.|travessa|tv\.|alameda|estrada|pra[cç]a)\s/i;
+
+/** "Bairro, Cidade": tem vírgula, não começa com logradouro e a 2ª parte não tem número. */
+function isPlaceSegment(segment) {
+  const parts = segment.split(',').map(cleanPlace).filter(Boolean);
+  return parts.length >= 2 && !STREET_PREFIX.test(parts[0]) && !/\d/.test(parts[1]);
+}
+
 /**
  * Separa bairro e cidade do texto de localização salvo por cada portal.
  *   OLX:            "Cuiabá, Despraiado"                    (cidade, bairro)
@@ -155,9 +163,11 @@ export function parseLocation(location, portal = '') {
   const segments = String(location || '').split(' · ').map((s) => s.trim()).filter(Boolean);
   if (!segments.length) return { neighborhood: '', city: '' };
 
+  // Rua com número também tem vírgula ("Avenida X, 3300 BL 4 APT 201"): não é "bairro, cidade"
+  const places = segments.filter(isPlaceSegment);
   const segment = portal === 'imovelweb'
-    ? (segments.find((s) => s.includes(',')) || segments.at(-1))
-    : (segments.find((s) => s.includes(',')) || segments[0]);
+    ? (places.at(-1) || segments.at(-1))
+    : (places[0] || segments.find((s) => s.includes(',')) || segments[0]);
 
   const parts = segment.split(',').map(cleanPlace).filter(Boolean);
   if (parts.length < 2) return { neighborhood: parts[0] || '', city: '' };
@@ -190,8 +200,10 @@ export function enrichProperty(item) {
     : inferPropertyType(item.typology, item.title, item.url, item.notes);
 
   const parsed = parseLocation(item.location, item.portal);
-  out.neighborhood = String(item.neighborhood || '').trim() || parsed.neighborhood;
-  out.city = String(item.city || '').trim() || parsed.city;
+  // Versões antigas salvaram a rua como bairro e o número como cidade: refaz a partir da localização
+  const storedIsStreet = STREET_PREFIX.test(String(item.neighborhood || '').trim()) || /\d/.test(String(item.city || ''));
+  out.neighborhood = (!storedIsStreet && String(item.neighborhood || '').trim()) || parsed.neighborhood;
+  out.city = (!storedIsStreet && String(item.city || '').trim()) || parsed.city;
 
   out.condoName = String(item.condoName || '').trim()
     || inferCondoName(item.title, item.location, item.typology, item.tagline, notes.replace(/Condom[ií]nio:?\s*R\$[^\n]*/gi, ''));
@@ -239,24 +251,220 @@ export function normalizeProperty(item = {}, options = {}) {
     updatedAt: item.updatedAt || now,
     history: Array.isArray(item.history) ? item.history : [],
     ...enrichProperty(item),
+    ...normalizeCommercialFields(item),
   };
+}
+
+/**
+ * Migração retrocompatível (idempotente, roda em toda leitura):
+ *  - imóvel com status "sold" de versões antigas ganha `sale` VAZIO (sem valor
+ *    confirmado, pendente) — o último preço anunciado não é presumido como vendido;
+ *  - `areaType` desconhecido fica '' (terreno assume área de terreno).
+ * Nenhum campo existente é apagado.
+ */
+function normalizeCommercialFields(item) {
+  const out = {};
+  const type = PROPERTY_TYPE_LABELS[item.propertyType] ? item.propertyType : inferPropertyType(item.typology, item.title, item.url, item.notes);
+  out.areaType = AREA_TYPE_LABELS[item.areaType] !== undefined && item.areaType
+    ? item.areaType
+    : (type === 'terreno' ? 'land' : '');
+  if (item.status === 'sold') out.sale = normalizeSale(item.sale || {});
+  else if (item.sale) out.sale = normalizeSale(item.sale); // venda desfeita/arquivada continua legível
+  return out;
 }
 
 export const STRUCTURED_FIELDS = Object.freeze([
   'bedrooms', 'bathrooms', 'parking', 'propertyType', 'neighborhood', 'city',
-  'condoName', 'imageUrl', 'advertiserName', 'condoFee',
+  'condoName', 'imageUrl', 'advertiserName', 'condoFee', 'areaType',
 ]);
 
 /**
  * Mescla uma recaptura sobre o registro salvo. Campos estruturados vazios na
  * recaptura (ex.: card sem foto carregada) não apagam o que já estava salvo.
+ *
+ * Imóvel com venda registrada: a recaptura NUNCA sobrescreve a natureza comercial
+ * nem o registro da venda. O anúncio pode continuar no ar depois do fechamento;
+ * o preço novo vira só histórico (priceCurrent), o valor vendido fica intacto.
  */
 export function mergeRecapture(current, incoming) {
   const merged = { ...current, ...incoming };
+  // A recaptura chega com id novo (gerado na normalização): o registro mantém o id
+  // original, senão avaliações, seleções e fotos perdem a referência ao imóvel.
+  if (current.id) merged.id = current.id;
   for (const key of STRUCTURED_FIELDS) {
     if (!incoming[key] && current[key]) merged[key] = current[key];
   }
+  if (isSaleLocked(current)) {
+    merged.status = current.status;
+    merged.sale = current.sale;
+  }
   return merged;
+}
+
+// ══════════════════════════════════════════════════════════════
+//  NATUREZA COMERCIAL E TRANSAÇÕES EFETIVADAS
+//  A natureza comercial é derivada de `status` (campo que já existia),
+//  e é independente da origem do cadastro (manual ou captura).
+//  Os dados da negociação ficam em `item.sale` — nunca em priceCurrent,
+//  que continua sendo o último preço ANUNCIADO.
+// ══════════════════════════════════════════════════════════════
+
+export const COMMERCIAL_LABELS = Object.freeze({
+  offer: 'Em oferta',
+  sold: 'Venda efetivada',
+  unavailable: 'Indisponível / retirado',
+  excluded: 'Desconsiderado',
+  unknown: 'Situação desconhecida',
+});
+
+const STATUS_TO_COMMERCIAL = {
+  active: 'offer',
+  price_changed: 'offer',
+  sold: 'sold',
+  removed: 'unavailable',  // anúncio removido NÃO significa venda
+  paused: 'unavailable',
+  excluded: 'excluded',
+  unknown: 'unknown',
+};
+
+/** 'offer' | 'sold' | 'unavailable' | 'excluded' | 'unknown' */
+export function commercialStatus(item = {}) {
+  // Sem status = registro antigo/recém-criado: normalizeProperty o trata como 'active'
+  return STATUS_TO_COMMERCIAL[item.status || 'active'] || 'unknown';
+}
+
+export const isOffer = (item) => commercialStatus(item) === 'offer';
+export const isSold = (item) => commercialStatus(item) === 'sold';
+
+/** Venda registrada (com ou sem valor): protegida contra recaptura e verificação automática. */
+export function isSaleLocked(item = {}) {
+  return item.status === 'sold';
+}
+
+export const SALE_SOURCE_LABELS = Object.freeze({
+  own_broker: 'Venda intermediada pelo próprio corretor',
+  own_agency: 'Venda realizada pela própria imobiliária',
+  contract: 'Contrato de compra e venda',
+  deed: 'Escritura pública',
+  financing: 'Instrumento de financiamento',
+  partner: 'Informação de corretor parceiro',
+  party: 'Informação do proprietário ou comprador',
+  public_base: 'Informação de base pública',
+  other: 'Outra fonte identificada',
+});
+
+/**
+ * Situação da informação. "Documentada" é o que o PRÓPRIO USUÁRIO declarou ter
+ * verificado em documento — não uma certificação automática da ferramenta.
+ */
+export const VERIFICATION_LABELS = Object.freeze({
+  documented: 'Documentada',
+  identified: 'Informada por fonte identificada',
+  pending: 'Pendente de verificação',
+});
+
+export const PAYMENT_LABELS = Object.freeze({
+  '': 'Não informada',
+  cash: 'À vista',
+  financing: 'Financiamento bancário',
+  direct: 'Parcelamento direto',
+  mixed: 'Mista',
+  swap: 'Com permuta',
+  other: 'Outra',
+});
+
+/** Equivalência de áreas: o motor nunca mistura tipos diferentes. '' = não informado. */
+export const AREA_TYPE_LABELS = Object.freeze({
+  '': 'Não informada',
+  private: 'Área privativa',
+  built: 'Área construída',
+  total: 'Área total',
+  land: 'Área de terreno',
+});
+
+function positiveNumber(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function isoDate(value) {
+  const text = String(value || '').slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(new Date(`${text}T00:00:00`).getTime()) ? text : '';
+}
+
+/**
+ * Normaliza os dados da negociação. Valor inválido, negativo ou ausente vira 0
+ * ("venda sem valor confirmado") — nunca é preenchido com o preço anunciado.
+ */
+export function normalizeSale(sale) {
+  if (!sale || typeof sale !== 'object') return null;
+  return {
+    price: positiveNumber(sale.price),
+    date: isoDate(sale.date),
+    source: SALE_SOURCE_LABELS[sale.source] ? sale.source : '',
+    verification: VERIFICATION_LABELS[sale.verification] ? sale.verification : 'pending',
+    originalAskingPrice: positiveNumber(sale.originalAskingPrice),
+    lastAskingPrice: positiveNumber(sale.lastAskingPrice),
+    paymentCondition: PAYMENT_LABELS[sale.paymentCondition] !== undefined ? String(sale.paymentCondition || '') : '',
+    furnished: Boolean(sale.furnished),
+    separateGoods: String(sale.separateGoods || '').trim().slice(0, 200),
+    swap: Boolean(sale.swap),
+    notes: String(sale.notes || '').trim().slice(0, 800),
+    registeredAt: String(sale.registeredAt || ''),
+  };
+}
+
+/** Valor por m² da venda (0 quando não calculável). */
+export function saleUnitPrice(item) {
+  const sale = item?.sale;
+  const area = Number(item?.area) || 0;
+  return sale && sale.price > 0 && area > 0 ? sale.price / area : 0;
+}
+
+/**
+ * Fator oferta observado no próprio imóvel: valor vendido / último valor anunciado.
+ * Desconto (%) = 100 × (anunciado − vendido) / anunciado. Pode ser negativo
+ * (venda acima do anunciado). Null quando não há par válido.
+ */
+export function pairedOfferFactor(item) {
+  const sale = item?.sale;
+  if (!sale || !(sale.price > 0) || !(sale.lastAskingPrice > 0)) return null;
+  const factor = sale.price / sale.lastAskingPrice;
+  return { factor, discountPct: 100 * (sale.lastAskingPrice - sale.price) / sale.lastAskingPrice };
+}
+
+/**
+ * Converte um imóvel (anunciado ou não) em venda efetivada, preservando
+ * todo o histórico: preço inicial, histórico de preços, último anunciado,
+ * data de captura, fotos, características e link.
+ */
+export function registerSale(item, input = {}, now = new Date()) {
+  const at = now.toISOString();
+  const lastAsking = positiveNumber(input.lastAskingPrice) || positiveNumber(item.priceCurrent ?? item.price);
+  const sale = normalizeSale({
+    ...input,
+    lastAskingPrice: lastAsking,
+    originalAskingPrice: positiveNumber(input.originalAskingPrice) || positiveNumber(item.priceInitial) || lastAsking,
+    registeredAt: item.sale?.registeredAt || at,
+  });
+  const history = Array.isArray(item.history) ? [...item.history] : [];
+  history.unshift({
+    type: 'sale_registered',
+    label: sale.price > 0
+      ? `Venda registrada: R$ ${Math.round(sale.price).toLocaleString('pt-BR')}${sale.date ? ` em ${sale.date.split('-').reverse().join('/')}` : ''}`
+      : 'Venda registrada sem valor confirmado',
+    at,
+  });
+  return { ...item, status: 'sold', sale, updatedAt: at, history };
+}
+
+/** Desfaz a venda (volta a ser oferta). O registro da venda vai para o histórico. */
+export function undoSale(item, now = new Date()) {
+  const at = now.toISOString();
+  const history = Array.isArray(item.history) ? [...item.history] : [];
+  history.unshift({ type: 'sale_undone', label: 'Registro de venda desfeito', at, previousSale: item.sale || null });
+  const { sale, ...rest } = item;
+  return { ...rest, status: 'active', updatedAt: at, history };
 }
 
 // ── Filtros de busca (captação) ───────────────────────────────
@@ -264,6 +472,7 @@ export function mergeRecapture(current, incoming) {
 export const EMPTY_FILTERS = Object.freeze({
   priceMin: 0, priceMax: 0,
   areaMin: 0, areaMax: 0,
+  sqmMin: 0, sqmMax: 0,
   bedroomsMin: 0, parkingMin: 0,
   propertyType: '',
   place: '',
@@ -274,14 +483,26 @@ export function hasActiveFilters(filters = {}) {
   return Object.keys(EMPTY_FILTERS).some((key) => Boolean(filters[key]));
 }
 
+/**
+ * Preço que representa o imóvel na lista e nos filtros:
+ * vendido com valor confirmado → valor efetivo da venda; demais → último anunciado.
+ */
+export function effectivePrice(item) {
+  if (isSold(item) && item.sale?.price > 0) return item.sale.price;
+  return Number(item.priceCurrent ?? item.price ?? 0);
+}
+
 /** Aplica os filtros avançados. Campo desconhecido (0 / vazio) no imóvel não passa num filtro ativo. */
 export function matchesFilters(item, filters = {}) {
-  const price = Number(item.priceCurrent ?? item.price ?? 0);
+  const price = effectivePrice(item);
   const area = Number(item.area || 0);
+  const sqm = price > 0 && area > 0 ? price / area : 0;
   if (filters.priceMin && !(price >= filters.priceMin)) return false;
   if (filters.priceMax && !(price > 0 && price <= filters.priceMax)) return false;
   if (filters.areaMin && !(area >= filters.areaMin)) return false;
   if (filters.areaMax && !(area > 0 && area <= filters.areaMax)) return false;
+  if (filters.sqmMin && !(sqm >= filters.sqmMin)) return false;
+  if (filters.sqmMax && !(sqm > 0 && sqm <= filters.sqmMax)) return false;
   if (filters.bedroomsMin && !(Number(item.bedrooms) >= filters.bedroomsMin)) return false;
   if (filters.parkingMin && !(Number(item.parking) >= filters.parkingMin)) return false;
   if (filters.propertyType && item.propertyType !== filters.propertyType) return false;
@@ -292,4 +513,47 @@ export function matchesFilters(item, filters = {}) {
     if (!haystack.includes(needle)) return false;
   }
   return true;
+}
+
+// ── Filtros da base de vendas ─────────────────────────────────
+
+export const EMPTY_SALE_FILTERS = Object.freeze({
+  periodDays: 0,      // 0 = qualquer data; 30 | 90 | 180 | 365
+  from: '',           // período personalizado (AAAA-MM-DD)
+  to: '',
+  verification: '',   // documented | identified | pending
+  source: '',
+});
+
+export function hasActiveSaleFilters(filters = {}) {
+  return Object.keys(EMPTY_SALE_FILTERS).some((key) => Boolean(filters[key]));
+}
+
+/** Idade da venda em dias na data de referência (null sem data). */
+export function saleAgeDays(item, now = new Date()) {
+  const date = item?.sale?.date;
+  if (!date) return null;
+  const days = Math.floor((now.getTime() - new Date(`${date}T00:00:00`).getTime()) / 86400000);
+  return Number.isFinite(days) ? days : null;
+}
+
+/** Filtros específicos de vendas. Imóvel que não é venda não passa num filtro ativo. */
+export function matchesSaleFilters(item, filters = {}, now = new Date()) {
+  if (!hasActiveSaleFilters(filters)) return true;
+  if (!isSold(item)) return false;
+  const sale = item.sale || {};
+  if (filters.verification && sale.verification !== filters.verification) return false;
+  if (filters.source && sale.source !== filters.source) return false;
+  if (filters.periodDays) {
+    const age = saleAgeDays(item, now);
+    if (age === null || age < 0 || age > filters.periodDays) return false;
+  }
+  if (filters.from && !(sale.date && sale.date >= filters.from)) return false;
+  if (filters.to && !(sale.date && sale.date <= filters.to)) return false;
+  return true;
+}
+
+/** Ordena vendas: mais recentes primeiro (sem data vão para o fim). */
+export function compareSalesByDate(a, b) {
+  return String(b?.sale?.date || '').localeCompare(String(a?.sale?.date || ''));
 }

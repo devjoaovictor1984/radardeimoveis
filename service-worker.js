@@ -1,4 +1,4 @@
-import { normalizeProperty, normalizeStoredUrl, sameComparableUrl, mergeRecapture } from './shared/property.js';
+import { normalizeProperty, normalizeStoredUrl, sameComparableUrl, mergeRecapture, isSaleLocked } from './shared/property.js';
 
 async function configureSidePanel() {
   try {
@@ -106,6 +106,10 @@ async function _upsertCapturedProperty(payload, { setPending = true } = {}) {
     const history = Array.isArray(current.history) ? [...current.history] : [];
     if (Number(current.priceCurrent) !== Number(incoming.priceCurrent) && Number(incoming.priceCurrent) > 0) {
       history.unshift({ type: 'price_update', label: `Preço alterado de ${current.priceCurrent} para ${incoming.priceCurrent}`, at: now });
+    }
+    // Venda registrada: a recaptura atualiza o anúncio, mas nunca a venda (mergeRecapture)
+    if (isSaleLocked(current)) {
+      history.unshift({ type: 'recapture_sold', label: 'Anúncio recapturado após a venda: registro da venda preservado', at: now });
     }
     items[existingIndex] = normalizeCapturedItem({
       // Campos estruturados vazios na recaptura não apagam os já salvos (ex.: foto)
@@ -247,7 +251,9 @@ async function _applyPriceUpdateUnlocked(itemId, oldPrice, newPrice) {
     label: `Preço atualizado via verificação automática: ${oldPrice} → ${newPrice}`,
     at: now
   });
-  items[idx] = normalizeCapturedItem({ ...items[idx], priceCurrent: newPrice, price: newPrice, status: 'price_changed', updatedAt: now, history });
+  // Imóvel vendido continua vendido: o preço novo do anúncio vira só histórico
+  const status = isSaleLocked(items[idx]) ? items[idx].status : 'price_changed';
+  items[idx] = normalizeCapturedItem({ ...items[idx], priceCurrent: newPrice, price: newPrice, status, updatedAt: now, history });
   await chrome.storage.local.set({ properties: items });
 }
 
@@ -260,6 +266,8 @@ async function _applyStatusUpdateUnlocked(itemId, newStatus) {
   const items = Array.isArray(store.properties) ? store.properties.map(normalizeCapturedItem) : [];
   const idx = items.findIndex((i) => i.id === itemId);
   if (idx < 0) return;
+  // Anúncio removido depois da venda não muda a venda (removido ≠ vendido, e vice-versa)
+  if (isSaleLocked(items[idx])) return;
   const now = new Date().toISOString();
   const history = [...(items[idx].history || [])];
   history.unshift({ type: 'status_update', label: `Status alterado para "${newStatus}" via verificação automática`, at: now });
@@ -382,7 +390,7 @@ async function updatePriceFromPage(message) {
     ...current,
     priceCurrent: newPrice,
     price: newPrice,
-    status: 'price_changed',
+    status: isSaleLocked(current) ? current.status : 'price_changed',
     updatedAt: now,
     history
   });

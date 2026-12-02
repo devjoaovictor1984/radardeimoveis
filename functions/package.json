@@ -1,0 +1,19 @@
+{
+  "name": "radar-imoveis-functions",
+  "description": "Backend do Radar de Imóveis — webhook Mercado Pago e liberação de plano",
+  "type": "module",
+  "engines": {
+    "node": "22"
+  },
+  "main": "index.js",
+  "scripts": {
+    "serve": "firebase emulators:start --only functions",
+    "deploy": "firebase deploy --only functions,hosting,firestore:rules",
+    "logs": "firebase functions:log"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.2",
+    "firebase-functions": "^6.3.0"
+  },
+  "private": true
+}

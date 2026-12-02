@@ -5,7 +5,8 @@
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-radar \"node tests-rules/rules.emulator.mjs\""
   },
   "devDependencies": {
     "vitest": "^2.0.0"

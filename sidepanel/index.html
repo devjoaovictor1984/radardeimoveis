@@ -41,6 +41,12 @@
           </div>
         </div>
 
+        <!-- Free verificado: CPF e laudos gratuitos restantes -->
+        <div id="auth-trial" class="auth-trial hidden">
+          <span id="auth-trial-text"></span>
+          <button id="btn-verify-cpf" class="btn-upgrade-inline hidden" type="button">Verificar CPF</button>
+        </div>
+
         <!-- Aviso de sync com Firestore (aparece só se falhar) -->
         <div id="auth-sync-warning" class="auth-sync-warning hidden">
           <span id="auth-sync-warning-msg">⚠ Banco não sincronizado — configure as regras do Firestore.</span>
@@ -66,9 +72,11 @@
           <h1>Radar de Imóveis</h1>
         </div>
         <div class="header-actions">
-          <button id="toggle-form" class="primary-btn">+ Novo</button>
+          <button id="toggle-form" class="primary-btn" type="button" title="Cadastrar imóvel anunciado">+ Anúncio</button>
+          <button id="toggle-sold-form" class="primary-btn primary-btn--sold" type="button" title="Adicionar imóvel vendido (não precisa de link)">+ Vendido</button>
           <button id="toggle-export" class="ghost-btn" type="button">PDF</button>
           <button id="toggle-selection" class="ghost-btn" type="button" title="Seleção de imóveis para o cliente, sem links">Seleção</button>
+          <button id="toggle-appraisal" class="ghost-btn" type="button" title="Laudo de avaliação: imóvel avaliado × comparáveis, para o proprietário">Avaliação</button>
           <button id="toggle-settings" class="ghost-btn hidden" type="button" title="Configurações de marca">⚙</button>
           <button id="toggle-admin" class="ghost-btn ghost-btn--admin hidden" type="button" title="Painel Admin">Admin</button>
           <button id="toggle-tutorial" class="ghost-btn" type="button">Ajuda</button>
@@ -203,6 +211,286 @@
             <option value="a4">A4</option>
             <option value="mobile">Celular</option>
           </select>
+        </div>
+      </section>
+
+      <!-- Avaliação mercadológica (imóvel avaliando × vendidos e anunciados) -->
+      <section class="panel selection-panel appraisal-panel hidden" id="appraisal-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Avaliação mercadológica</h2>
+            <p class="section-note">Vendas efetivadas são a base principal quando suficientes; anúncios complementam a leitura da concorrência. O laudo não mostra links, portal, anunciante nem quem informou a venda.</p>
+          </div>
+          <button class="ghost-btn" id="close-appraisal" type="button">Fechar</button>
+        </div>
+
+        <div class="sel-saved-row">
+          <select id="apr-saved" title="Avaliações salvas"></select>
+          <button class="danger-btn hidden" id="apr-delete" type="button">Excluir</button>
+        </div>
+        <p id="apr-legacy-note" class="apr-note apr-note--info hidden">Avaliação criada na versão anterior: aberta como "Exclusivamente anunciados" com a depreciação antiga como fator oferta, para reproduzir o valor original. Você pode trocar a modalidade.</p>
+
+        <!-- 1 · Imóvel avaliando -->
+        <details class="apr-step" open>
+          <summary><span class="apr-step__num">1</span>Imóvel avaliando</summary>
+          <div class="apr-step__body apr-subject">
+            <div class="apr-photo">
+              <div class="apr-photo__preview">
+                <img id="apr-photo-img" src="" alt="" class="hidden" />
+                <span id="apr-photo-placeholder">Sem foto</span>
+              </div>
+              <div class="settings-logo-actions">
+                <label class="ghost-btn settings-upload-label" for="apr-photo-input">Carregar foto</label>
+                <input type="file" id="apr-photo-input" accept="image/jpeg,image/png,image/webp" class="hidden" />
+                <button id="apr-photo-remove" class="danger-btn hidden" type="button">Remover</button>
+              </div>
+            </div>
+            <label class="sel-field">
+              <span>Identificação</span>
+              <input type="text" id="apr-label" maxlength="100" placeholder="Apto 302 · Ed. Chapada" />
+            </label>
+            <div class="field-grid field-grid--two">
+              <label>
+                <span>Tipo</span>
+                <select id="apr-type">
+                  <option value="">—</option>
+                  <option value="apartamento">Apartamento</option>
+                  <option value="casa">Casa</option>
+                  <option value="sobrado">Sobrado</option>
+                  <option value="cobertura">Cobertura</option>
+                  <option value="kitnet">Kitnet / Studio</option>
+                  <option value="terreno">Terreno</option>
+                  <option value="comercial">Comercial</option>
+                  <option value="rural">Rural</option>
+                </select>
+              </label>
+              <label>
+                <span>Valor pretendido (R$)</span>
+                <input type="number" id="apr-asking" min="0" step="1000" placeholder="Opcional" />
+              </label>
+              <label>
+                <span>Área de referência (m²)</span>
+                <input type="number" id="apr-area" min="0" step="0.01" placeholder="60" />
+              </label>
+              <label title="O cálculo só usa comparáveis com o mesmo tipo de área (ou sem tipo informado, com alerta).">
+                <span>Tipo de área</span>
+                <select id="apr-area-type">
+                  <option value="">Não informado</option>
+                  <option value="private">Privativa</option>
+                  <option value="built">Construída</option>
+                  <option value="total">Total</option>
+                  <option value="land">Terreno</option>
+                </select>
+              </label>
+              <label>
+                <span>Quartos</span>
+                <input type="number" id="apr-bedrooms" min="0" step="1" placeholder="3" />
+              </label>
+              <label>
+                <span>Banheiros</span>
+                <input type="number" id="apr-bathrooms" min="0" step="1" placeholder="2" />
+              </label>
+              <label>
+                <span>Vagas</span>
+                <input type="number" id="apr-parking" min="0" step="1" placeholder="2" />
+              </label>
+              <label>
+                <span>Condomínio</span>
+                <input type="text" id="apr-condo" maxlength="80" placeholder="Opcional" />
+              </label>
+              <label>
+                <span>Bairro</span>
+                <input type="text" id="apr-neighborhood" maxlength="80" placeholder="Jardim Itália" />
+              </label>
+              <label>
+                <span>Cidade</span>
+                <input type="text" id="apr-city" maxlength="80" placeholder="Cuiabá" />
+              </label>
+            </div>
+            <details class="apr-more">
+              <summary>Descrição, observações e vistoria</summary>
+              <label class="sel-field">
+                <span>Descrição</span>
+                <textarea id="apr-description" rows="2" maxlength="600" placeholder="Reformada em 2023, piscina, área gourmet…"></textarea>
+              </label>
+              <label class="sel-field">
+                <span>Observações importantes</span>
+                <textarea id="apr-observations" rows="2" maxlength="800" placeholder="Ex.: no estado atual pode não passar na engenharia do banco (piso soltando)."></textarea>
+                <small class="field-help">Aparece em destaque no laudo, para alertar o proprietário.</small>
+              </label>
+              <div class="apr-findings-box">
+                <span class="apr-findings-box__label">Apontamentos da vistoria</span>
+                <small class="field-help">Com custo, o valor é descontado do valor estimado. Sem custo, entra como ressalva. Não lance aqui o que já está refletido no preço dos comparáveis.</small>
+                <div id="apr-findings" class="apr-findings"></div>
+                <div id="apr-findings-quick" class="sel-add-row apr-findings-quick"></div>
+                <button class="ghost-btn" id="apr-finding-add" type="button">+ Outro apontamento</button>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <!-- 2 · Comparáveis e modalidade -->
+        <details class="apr-step" open>
+          <summary><span class="apr-step__num">2</span>Comparáveis e modalidade</summary>
+          <div class="apr-step__body">
+            <div class="segmented segmented--wrap" id="apr-mode" role="radiogroup" aria-label="Modalidade de cálculo">
+              <button type="button" data-mode="auto" role="radio" title="Vendas como base principal quando suficientes; senão combina ou usa ofertas, com a limitação declarada.">Automática</button>
+              <button type="button" data-mode="sold" role="radio" title="Só imóveis efetivamente vendidos.">Só vendidos</button>
+              <button type="button" data-mode="offer" role="radio" title="Só imóveis anunciados (metodologia anterior).">Só anunciados</button>
+              <button type="button" data-mode="combined" role="radio" title="Vendas + ofertas tratadas pelo fator oferta.">Combinada</button>
+            </div>
+            <p id="apr-mode-help" class="section-note apr-mode-help"></p>
+
+            <div class="apr-depr">
+              <label class="apr-depr__field">
+                <span>Depreciação dos anúncios (%)</span>
+                <input type="number" id="apr-factor-manual" min="0" max="30" step="0.5" placeholder="Ex.: 10" />
+              </label>
+              <p class="apr-depr__help">Anúncios costumam estar acima do valor de fechamento. A depreciação reduz <strong>só os preços anunciados</strong> (preço e R$/m² × (1 − %)); vendas efetivadas nunca são depreciadas. <span id="apr-depr-paired"></span></p>
+            </div>
+
+            <div class="sel-items-header">
+              <strong>Comparáveis</strong>
+              <span id="apr-count" class="section-note"></span>
+            </div>
+            <div class="sel-add-row">
+              <button class="ghost-btn" id="apr-add-filtered" type="button">+ Da lista filtrada</button>
+              <button class="ghost-btn" id="apr-add-bulk" type="button">+ Selecionados</button>
+              <button class="ghost-btn ghost-btn--sold" id="apr-add-sold" type="button" title="Vendas da base com o mesmo tipo e cidade do avaliando">+ Vendidos semelhantes</button>
+            </div>
+            <p id="apr-empty" class="section-note sel-empty">Filtre a lista abaixo (Vendidos / Anunciados, tipo, bairro, m²) e adicione os filtrados, ou marque imóveis com ☐ e adicione os selecionados.</p>
+            <div id="apr-items" class="sel-items"></div>
+          </div>
+        </details>
+
+        <!-- Resumo ao vivo (mesma conta do laudo) -->
+        <div id="apr-summary" class="apr-summary hidden" aria-live="polite">
+          <div class="apr-summary__main">
+            <span class="apr-summary__label">Valor de mercado estimado</span>
+            <strong id="apr-sum-value">—</strong>
+            <span id="apr-sum-mode" class="apr-chip"></span>
+          </div>
+          <div class="apr-summary__grid">
+            <div class="apr-kpi apr-kpi--sold"><span id="apr-sum-sold-label">Vendidos</span><strong id="apr-sum-sold-n">—</strong><small id="apr-sum-sold-sqm">—</small></div>
+            <div class="apr-kpi apr-kpi--offer"><span id="apr-sum-offer-label">Anunciados</span><strong id="apr-sum-offer-n">—</strong><em id="apr-sum-offer-dep" class="apr-kpi__dep"></em><small id="apr-sum-offer-sqm">—</small></div>
+            <div class="apr-kpi"><span>Diferença entre grupos</span><strong id="apr-sum-diff">—</strong><small>ofertas vs. vendas</small></div>
+            <div class="apr-kpi"><span>Faixa de mercado</span><strong id="apr-sum-range">—</strong><small>P25–P75</small></div>
+            <div class="apr-kpi"><span>Valor pretendido</span><strong id="apr-sum-asking">—</strong><small id="apr-sum-asking-pos"></small></div>
+            <div class="apr-kpi apr-kpi--accent"><span>Preço de anúncio</span><strong id="apr-sum-listing">—</strong><small id="apr-sum-listing-note"></small></div>
+          </div>
+          <ul id="apr-sum-warnings" class="apr-warnings"></ul>
+          <details class="apr-more apr-memory">
+            <summary>Memória de cálculo</summary>
+            <ol id="apr-sum-steps" class="apr-steps"></ol>
+          </details>
+        </div>
+
+        <!-- 3 · Estratégia comercial -->
+        <details class="apr-step">
+          <summary><span class="apr-step__num">3</span>Estratégia de anúncio</summary>
+          <div class="apr-step__body">
+            <p class="section-note">O valor de mercado não muda com a estratégia. Preço de anúncio = fechamento pretendido ÷ (1 − margem esperada).</p>
+            <div class="field-grid field-grid--two">
+              <label>
+                <span>Fechamento pretendido (R$)</span>
+                <input type="number" id="apr-target" min="0" step="1000" placeholder="= valor estimado" />
+              </label>
+              <label>
+                <span>Margem esperada (%)</span>
+                <input type="number" id="apr-discount" min="0" max="50" step="0.5" placeholder="Auto (vendas pareadas)" />
+              </label>
+            </div>
+            <label class="sel-field">
+              <span>Preço de anúncio definido pelo corretor (R$)</span>
+              <input type="number" id="apr-listing" min="0" step="1000" placeholder="Opcional — substitui o calculado" />
+            </label>
+          </div>
+        </details>
+
+        <!-- Critérios avançados -->
+        <details class="apr-step apr-step--muted">
+          <summary><span class="apr-step__num">⚙</span>Critérios e tratamentos</summary>
+          <div class="apr-step__body">
+            <p class="section-note">Regras internas da ferramenta, configuráveis pelo avaliador — não são exigências automáticas da ABNT.</p>
+            <div class="field-grid field-grid--two">
+              <label>
+                <span>Mínimo de vendas válidas</span>
+                <input type="number" id="apr-min-sold" min="1" max="50" step="1" placeholder="3" />
+              </label>
+              <label>
+                <span>Período das vendas</span>
+                <select id="apr-window">
+                  <option value="90">Últimos 90 dias</option>
+                  <option value="180">Últimos 180 dias</option>
+                  <option value="365">Últimos 12 meses</option>
+                  <option value="730">Últimos 24 meses</option>
+                  <option value="0">Qualquer data</option>
+                </select>
+              </label>
+              <label>
+                <span>Dispersão máxima (%)</span>
+                <input type="number" id="apr-dispersion" min="5" max="200" step="1" placeholder="30" title="(P75 − P25) / mediana" />
+              </label>
+              <label>
+                <span>Sem depreciação informada</span>
+                <select id="apr-factor-source" title="Vale quando o campo &quot;Depreciação dos anúncios&quot; (passo 2) está vazio">
+                  <option value="auto">Usar desconto pareado, se suficiente</option>
+                  <option value="paired">Usar pareado mesmo c/ poucos pares</option>
+                  <option value="none">Não depreciar anúncios</option>
+                </select>
+              </label>
+              <label>
+                <span>Pares mínimos p/ fator</span>
+                <input type="number" id="apr-min-pairs" min="1" max="50" step="1" placeholder="3" />
+              </label>
+            </div>
+            <label class="export-ungrouped-label"><input type="checkbox" id="apr-include-pending" /><span>Incluir vendas pendentes de verificação na base</span></label>
+            <p id="apr-paired-info" class="section-note"></p>
+          </div>
+        </details>
+
+        <!-- Dados do laudo -->
+        <details class="apr-step apr-step--muted">
+          <summary><span class="apr-step__num">✎</span>Dados do laudo</summary>
+          <div class="apr-step__body">
+            <div class="field-grid field-grid--two">
+              <label>
+                <span>Proprietário</span>
+                <input type="text" id="apr-owner" maxlength="100" placeholder="Sr. Carlos Lima" />
+              </label>
+              <label>
+                <span>Data de referência</span>
+                <input type="date" id="apr-refdate" />
+              </label>
+              <label>
+                <span>Profissional responsável</span>
+                <input type="text" id="apr-broker" maxlength="100" placeholder="Ana Souza · (65) 99999-0000" />
+              </label>
+              <label>
+                <span>CRECI</span>
+                <input type="text" id="apr-creci" maxlength="30" placeholder="Opcional" />
+              </label>
+            </div>
+            <label class="sel-field">
+              <span>Título</span>
+              <input type="text" id="apr-title" maxlength="100" placeholder="Avaliação mercadológica" />
+            </label>
+            <label class="sel-field">
+              <span>Mensagem de abertura</span>
+              <textarea id="apr-message" rows="2" maxlength="600" placeholder="Levantamos vendas e anúncios de imóveis semelhantes ao seu para chegar a um valor realista."></textarea>
+            </label>
+          </div>
+        </details>
+
+        <div id="apr-plan-notice" class="plan-limit-bar sel-plan-notice hidden">
+          <span id="apr-plan-notice-text"></span>
+          <button id="apr-verify-cpf" class="btn-upgrade-inline hidden" type="button">Verificar CPF</button>
+          <button id="apr-upgrade" class="btn-upgrade-inline" type="button">Ver Premium</button>
+        </div>
+
+        <div class="form-actions sel-actions">
+          <button class="primary-btn" id="apr-generate" type="button">Gerar laudo</button>
+          <button class="ghost-btn" id="apr-save" type="button">Salvar</button>
         </div>
       </section>
 
@@ -344,6 +632,46 @@
               <p>Metragens, torres ou padrões muito diferentes contaminam a mediana. Separe-os em conjuntos distintos.</p>
             </div>
           </article>
+
+          <article class="tutorial-step tutorial-step--sold">
+            <span class="tutorial-step__number">9</span>
+            <div>
+              <h3>Anunciado × vendido</h3>
+              <p><strong class="tone-offer-text">Anunciado</strong> é quanto o proprietário <em>pede</em>. <strong class="tone-sold-text">Vendido</strong> é quanto o comprador <em>pagou</em>. Não são a mesma coisa: anúncio removido não significa venda, e o último preço anunciado não é o valor negociado.</p>
+            </div>
+          </article>
+
+          <article class="tutorial-step tutorial-step--sold">
+            <span class="tutorial-step__number">10</span>
+            <div>
+              <h3>Registre as vendas</h3>
+              <p>Use <strong>+ Vendido</strong> para vendas da sua carteira (sem link) ou o botão <strong>✓$</strong> no card de um anúncio capturado. Informe valor, data e fonte. O histórico do anúncio é preservado e o Radar calcula o desconto real (fator oferta = vendido ÷ último anunciado).</p>
+            </div>
+          </article>
+
+          <article class="tutorial-step tutorial-step--sold">
+            <span class="tutorial-step__number">11</span>
+            <div>
+              <h3>Confiabilidade</h3>
+              <p><strong>Documentada</strong> = você conferiu em documento. <strong>Fonte identificada</strong> = alguém identificável informou. <strong class="tone-warning-text">Pendente</strong> = ainda não verificada: não entra na base principal da avaliação. Valor venal, ITBI ou avaliação bancária não são preço de venda.</p>
+            </div>
+          </article>
+
+          <article class="tutorial-step tutorial-step--sold">
+            <span class="tutorial-step__number">12</span>
+            <div>
+              <h3>Como a avaliação decide</h3>
+              <p>Na modalidade <strong>Automática</strong>, vendas válidas (comparáveis, recentes e verificadas) são a base principal: valor = mediana do R$/m² das vendas × área. Os anúncios aparecem à parte, como referência da concorrência. Sem vendas suficientes, o laudo usa ofertas e declara a limitação. Nunca há média automática entre os dois.</p>
+            </div>
+          </article>
+
+          <article class="tutorial-step tutorial-step--sold">
+            <span class="tutorial-step__number">13</span>
+            <div>
+              <h3>Valor de mercado ≠ preço de anúncio</h3>
+              <p>O <strong>valor de mercado</strong> é a estimativa. O <strong>preço estratégico de anúncio</strong> é decisão comercial: fechamento pretendido ÷ (1 − margem esperada). A margem nunca reduz o valor de uma venda já realizada.</p>
+            </div>
+          </article>
         </div>
       </section>
 
@@ -360,15 +688,15 @@
           <strong id="stat-total">0</strong>
         </article>
         <article class="stat-card">
-          <span>Ativos</span>
+          <span>Anunciados</span>
           <strong id="stat-active">0</strong>
         </article>
         <article class="stat-card">
-          <span>Conjuntos</span>
+          <span>Vendidos</span>
           <strong id="stat-groups">0</strong>
         </article>
         <article class="stat-card">
-          <span>Mediana geral</span>
+          <span>Mediana anúncios</span>
           <strong id="stat-median">—</strong>
         </article>
       </section>
@@ -403,21 +731,32 @@
           </div>
 
           <label>
-            <span>Link do anúncio*</span>
-            <input type="url" id="url" placeholder="https://..." required />
+            <span id="url-label">Link do anúncio*</span>
+            <input type="url" id="url" placeholder="https://..." />
           </label>
 
           <div class="field-grid field-grid--two">
             <label>
-              <span>Preço*</span>
-              <input type="number" id="price" min="0" step="0.01" placeholder="350000" required />
+              <span id="price-label">Preço anunciado*</span>
+              <input type="number" id="price" min="0" step="0.01" placeholder="350000" />
             </label>
             <label>
               <span>Área (m²)</span>
               <input type="number" id="area" min="0" step="0.01" placeholder="68" />
-              <small class="field-help">Opcional. Habilita R$/m² nos relatórios.</small>
+              <small class="field-help">Habilita R$/m² nos relatórios.</small>
             </label>
           </div>
+          <label>
+            <span>Tipo de área</span>
+            <select id="area-type">
+              <option value="">Não informado</option>
+              <option value="private">Privativa</option>
+              <option value="built">Construída</option>
+              <option value="total">Total</option>
+              <option value="land">Terreno</option>
+            </select>
+            <small class="field-help">A avaliação não mistura tipos de área diferentes.</small>
+          </label>
 
           <div class="field-grid field-grid--two">
             <label>
@@ -430,12 +769,65 @@
                 <option value="active">Ativo</option>
                 <option value="price_changed">Preço alterado</option>
                 <option value="removed">Removido</option>
-                <option value="sold">Vendido</option>
-                <option value="excluded">Excluído</option>
+                <option value="sold">Vendido (venda efetivada)</option>
+                <option value="excluded">Excluído / desconsiderado</option>
                 <option value="paused">Pausado</option>
+                <option value="unknown">Situação desconhecida</option>
               </select>
             </label>
           </div>
+
+          <fieldset id="sale-fields" class="sale-fields hidden">
+            <legend>Venda efetivada</legend>
+            <div class="field-grid field-grid--two">
+              <label>
+                <span>Valor efetivo da venda*</span>
+                <input type="number" id="sale-price" min="0" step="0.01" placeholder="320000" />
+              </label>
+              <label>
+                <span>Data da negociação*</span>
+                <input type="date" id="sale-date" />
+              </label>
+              <label>
+                <span>Fonte da informação*</span>
+                <select id="sale-source"></select>
+              </label>
+              <label>
+                <span>Situação da informação</span>
+                <select id="sale-verification"></select>
+              </label>
+            </div>
+            <small class="field-help">"Documentada" = você verificou em documento. Vendas pendentes de verificação não entram na base principal da avaliação. Não use valor venal, de ITBI ou de avaliação bancária como preço de venda.</small>
+            <details class="sale-more">
+              <summary>Condições da negociação e anúncio original</summary>
+              <div class="field-grid field-grid--two">
+                <label>
+                  <span>Valor originalmente anunciado</span>
+                  <input type="number" id="sale-original-asking" min="0" step="0.01" placeholder="Opcional" />
+                </label>
+                <label>
+                  <span>Último preço anunciado</span>
+                  <input type="number" id="sale-last-asking" min="0" step="0.01" placeholder="Opcional" />
+                </label>
+                <label>
+                  <span>Condição de pagamento</span>
+                  <select id="sale-payment"></select>
+                </label>
+                <label>
+                  <span>Bens negociados à parte</span>
+                  <input type="text" id="sale-goods" maxlength="200" placeholder="Ex.: móveis planejados" />
+                </label>
+              </div>
+              <div class="sale-checks">
+                <label class="export-ungrouped-label"><input type="checkbox" id="sale-furnished" /><span>Mobília incluída</span></label>
+                <label class="export-ungrouped-label"><input type="checkbox" id="sale-swap" /><span>Houve permuta</span></label>
+              </div>
+              <label>
+                <span>Observações da venda</span>
+                <textarea id="sale-notes" rows="2" maxlength="800" placeholder="Ex.: comprador pagou à vista com desconto"></textarea>
+              </label>
+            </details>
+          </fieldset>
 
           <div class="field-grid field-grid--three group-grid">
             <label class="group-select-wrap">
@@ -472,6 +864,16 @@
             <input type="text" id="condo-name" maxlength="80" placeholder="Ex.: Residencial Chapada Pantanal" />
             <small class="field-help">Vai para a Seleção para Cliente quando "Nome do condomínio" estiver marcado. É diferente do conjunto comparável. Em branco, o Radar tenta ler do anúncio.</small>
           </label>
+
+          <div class="photo-gallery" id="form-photos">
+            <div class="photo-gallery__head">
+              <span class="photo-gallery__label">Fotos</span>
+              <label class="ghost-btn photo-gallery__add" for="form-photos-input">+ Adicionar fotos</label>
+              <input type="file" id="form-photos-input" accept="image/jpeg,image/png,image/webp" multiple class="hidden" />
+            </div>
+            <div class="photo-gallery__list"></div>
+            <small class="photo-gallery__hint field-help"></small>
+          </div>
 
           <label>
             <span>Observações</span>
@@ -542,6 +944,7 @@
             <option value="date-asc">Data ↑</option>
             <option value="days-desc">+ Monitorados</option>
             <option value="sqm-asc">R$/m² ↑</option>
+            <option value="sale-desc">Vendas recentes</option>
           </select>
           <button id="filters-toggle" class="list-bulk-toggle" type="button" title="Filtros de busca: preço, m², quartos, bairro">Filtros</button>
           <button id="bulk-toggle" class="list-bulk-toggle" type="button" title="Selecionar em massa">☐</button>
@@ -554,6 +957,8 @@
             <label><span>Preço máx.</span><input type="number" id="flt-price-max" min="0" step="10000" placeholder="R$" /></label>
             <label><span>Área mín.</span><input type="number" id="flt-area-min" min="0" step="5" placeholder="m²" /></label>
             <label><span>Área máx.</span><input type="number" id="flt-area-max" min="0" step="5" placeholder="m²" /></label>
+            <label><span>R$/m² mín.</span><input type="number" id="flt-sqm-min" min="0" step="100" placeholder="R$/m²" /></label>
+            <label><span>R$/m² máx.</span><input type="number" id="flt-sqm-max" min="0" step="100" placeholder="R$/m²" /></label>
             <label><span>Quartos</span>
               <select id="flt-bedrooms"><option value="0">Qualquer</option><option value="1">1+</option><option value="2">2+</option><option value="3">3+</option><option value="4">4+</option></select>
             </label>
@@ -577,6 +982,32 @@
           </div>
         </div>
 
+        <!-- Natureza comercial -->
+        <div class="commercial-bar hidden" id="commercial-bar">
+          <div class="segmented" id="commercial-filter" role="radiogroup" aria-label="Natureza comercial">
+            <button type="button" data-commercial="all" role="radio" class="is-active">Todos <span id="cf-count-all"></span></button>
+            <button type="button" data-commercial="offer" role="radio">Anunciados <span id="cf-count-offer"></span></button>
+            <button type="button" data-commercial="sold" role="radio">Vendidos <span id="cf-count-sold"></span></button>
+          </div>
+        </div>
+        <div class="sale-filter-bar hidden" id="sale-filter-bar">
+          <div class="chip-row" id="sale-period">
+            <button type="button" class="status-filter-chip is-active" data-days="0">Qualquer data</button>
+            <button type="button" class="status-filter-chip" data-days="30">30 dias</button>
+            <button type="button" class="status-filter-chip" data-days="90">90 dias</button>
+            <button type="button" class="status-filter-chip" data-days="180">180 dias</button>
+            <button type="button" class="status-filter-chip" data-days="365">12 meses</button>
+            <button type="button" class="status-filter-chip" data-days="custom">Período…</button>
+          </div>
+          <div class="sale-filter-grid">
+            <label class="hidden" id="sale-custom-from-wrap"><span>De</span><input type="date" id="sale-from" /></label>
+            <label class="hidden" id="sale-custom-to-wrap"><span>Até</span><input type="date" id="sale-to" /></label>
+            <label><span>Verificação</span><select id="sale-flt-verification"><option value="">Todas</option></select></label>
+            <label><span>Fonte</span><select id="sale-flt-source"><option value="">Todas</option></select></label>
+          </div>
+          <p id="sale-summary" class="sale-summary"></p>
+        </div>
+
         <!-- Status filter chips -->
         <div class="status-filter-bar hidden" id="status-filter-bar">
           <button class="status-filter-chip is-active" data-status="" type="button">Todos</button>
@@ -593,9 +1024,10 @@
           <span id="bulk-count" class="bulk-count">0 selecionados</span>
           <div class="bulk-actions">
             <button class="ghost-btn bulk-status-btn" type="button" data-status="active">→ Ativo</button>
-            <button class="ghost-btn bulk-status-btn" type="button" data-status="sold">→ Vendido</button>
+            <button class="ghost-btn bulk-status-btn" type="button" data-status="sold" title="Marca como vendido SEM valor (pendente). Registre o valor em cada card.">→ Vendido</button>
             <button class="ghost-btn bulk-status-btn" type="button" data-status="removed">→ Removido</button>
             <button class="ghost-btn" id="bulk-to-selection" type="button">Seleção p/ cliente</button>
+            <button class="ghost-btn" id="bulk-to-appraisal" type="button">Comparáveis p/ avaliação</button>
             <button class="ghost-btn" id="bulk-csv" type="button">⬇ CSV</button>
             <button class="danger-btn" id="bulk-delete" type="button">🗑 Excluir</button>
           </div>
@@ -638,6 +1070,65 @@
       </div>
 
       <!-- Modal de confirmação genérico -->
+      <div id="sale-modal" class="confirm-modal sale-modal hidden" role="dialog" aria-modal="true" aria-labelledby="sale-modal-title">
+        <div class="confirm-modal__box sale-modal__card">
+          <h2 id="sale-modal-title">Registrar venda</h2>
+          <p id="sale-modal-sub" class="section-note"></p>
+          <div class="field-grid field-grid--two">
+            <label><span>Valor efetivamente negociado*</span><input type="number" id="sm-price" min="0" step="0.01" placeholder="320000" /></label>
+            <label><span>Data da negociação*</span><input type="date" id="sm-date" /></label>
+            <label><span>Fonte da informação*</span><select id="sm-source"></select></label>
+            <label><span>Situação</span><select id="sm-verification"></select></label>
+            <label><span>Último preço anunciado</span><input type="number" id="sm-last-asking" min="0" step="0.01" /></label>
+            <label><span>Condição de pagamento</span><select id="sm-payment"></select></label>
+          </div>
+          <div class="sale-checks">
+            <label class="export-ungrouped-label"><input type="checkbox" id="sm-furnished" /><span>Mobília incluída</span></label>
+            <label class="export-ungrouped-label"><input type="checkbox" id="sm-swap" /><span>Houve permuta</span></label>
+          </div>
+          <label><span>Bens negociados à parte</span><input type="text" id="sm-goods" maxlength="200" /></label>
+          <label><span>Observações</span><textarea id="sm-notes" rows="2" maxlength="800"></textarea></label>
+          <div class="photo-gallery" id="sm-photos">
+            <div class="photo-gallery__head">
+              <span class="photo-gallery__label">Fotos</span>
+              <label class="ghost-btn photo-gallery__add" for="sm-photos-input">+ Adicionar fotos</label>
+              <input type="file" id="sm-photos-input" accept="image/jpeg,image/png,image/webp" multiple class="hidden" />
+            </div>
+            <div class="photo-gallery__list"></div>
+            <small class="photo-gallery__hint field-help"></small>
+          </div>
+          <p id="sm-factor" class="sale-modal__factor"></p>
+          <small class="field-help">O histórico do anúncio (preços, fotos, link, captura) é preservado. Recapturas futuras não sobrescrevem a venda.</small>
+          <div class="confirm-modal__actions">
+            <button id="sm-cancel" class="ghost-btn" type="button">Cancelar</button>
+            <button id="sm-save" class="primary-btn primary-btn--sold" type="button">Registrar venda</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Verificação de CPF (Free verificado) -->
+      <div id="cpf-modal" class="confirm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="cpf-modal-title">
+        <div class="confirm-modal__box cpf-modal__box">
+          <div class="cpf-modal__badge" aria-hidden="true">🎁</div>
+          <h2 id="cpf-modal-title">Ganhe <span id="cpf-modal-trials">3</span> laudos completos grátis</h2>
+          <p class="cpf-modal__lead">Verifique seu CPF para emitir laudos de avaliação completos, com todos os comparáveis e PDF (com marca d'água do plano gratuito).</p>
+          <label class="cpf-modal__field" for="cpf-input">
+            <span>CPF</span>
+            <input type="text" id="cpf-input" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="000.000.000-00" />
+          </label>
+          <p id="cpf-error" class="cpf-modal__error" role="alert"></p>
+          <label class="cpf-modal__consent">
+            <input type="checkbox" id="cpf-consent" />
+            <span>Autorizo o uso do meu CPF exclusivamente para vincular esta conta e evitar cadastros duplicados no plano gratuito.</span>
+          </label>
+          <p class="cpf-modal__privacy"><span aria-hidden="true">🔒</span><span>O número não é enviado nem guardado: só um código irreversível e os 2 últimos dígitos. Cada CPF vale para uma única conta.</span></p>
+          <div class="confirm-modal__actions cpf-modal__actions">
+            <button id="cpf-cancel" class="ghost-btn" type="button">Agora não</button>
+            <button id="cpf-submit" class="primary-btn" type="button" disabled>Verificar CPF</button>
+          </div>
+        </div>
+      </div>
+
       <div id="confirm-modal" class="confirm-modal hidden" role="dialog" aria-modal="true">
         <div class="confirm-modal__box">
           <h2 id="confirm-modal-title">Confirmar ação</h2>
@@ -698,6 +1189,7 @@
           <div><span>Máximo</span><strong class="group-max"></strong></div>
           <div><span>Faixa</span><strong class="group-spread"></strong></div>
         </div>
+        <div class="group-card__sold hidden"></div>
         <div class="group-card__footer">
           <button class="group-chart-btn" type="button" title="Ver gráfico de evolução de preços">📈 Gráfico</button>
           <button class="group-verify-btn" type="button" title="Verificar preços dos imóveis deste conjunto">🔄 Verificar</button>
@@ -732,6 +1224,7 @@
               <span class="property-price-prev hidden"></span>
               <strong class="property-price"></strong>
               <span class="property-price-sqm hidden"></span>
+              <span class="property-sale-line hidden"></span>
               <span class="property-date"></span>
             </div>
           </div>
@@ -742,10 +1235,12 @@
               <span class="portal-badge"></span>
               <button class="group-badge hidden" type="button"></button>
               <span class="status-badge"></span>
+              <span class="verification-badge hidden"></span>
               <span class="price-delta hidden"></span>
             </div>
             <div class="property-card__quick-actions">
               <span class="monitoring-days"></span>
+              <button class="icon-btn register-sale-btn" title="Registrar venda" type="button">✓$</button>
               <a class="icon-btn open-link" title="Abrir anúncio" target="_blank" rel="noopener noreferrer">↗</a>
               <button class="icon-btn quick-edit-btn" title="Editar" type="button">✏</button>
               <button class="icon-btn expand-btn" title="Expandir" type="button">⤢</button>
@@ -788,6 +1283,17 @@
             <p class="comparable-note"></p>
           </section>
 
+          <div class="card-photos hidden"></div>
+
+          <section class="sale-box hidden">
+            <div class="comparable-box__header">
+              <h4>Venda efetivada</h4>
+              <span class="sale-box__ver"></span>
+            </div>
+            <div class="comparable-grid sale-box__grid"></div>
+            <p class="sale-box__note"></p>
+          </section>
+
           <p class="property-notes"></p>
 
           <details class="history-box">
@@ -798,6 +1304,8 @@
           <div class="card-actions">
             <button class="ghost-btn edit-btn">Editar</button>
             <button class="ghost-btn duplicate-btn">Duplicar</button>
+            <button class="ghost-btn sale-edit-btn hidden">Editar venda</button>
+            <button class="ghost-btn sale-undo-btn hidden">Desfazer venda</button>
             <button class="danger-btn delete-btn">Excluir</button>
           </div>
 
@@ -805,7 +1313,7 @@
             <button data-status="active" class="status-chip">Ativo</button>
             <button data-status="price_changed" class="status-chip">Preço alterado</button>
             <button data-status="removed" class="status-chip">Removido</button>
-            <button data-status="sold" class="status-chip">Vendido</button>
+            <button data-status="sold" class="status-chip">Vendido…</button>
             <button data-status="excluded" class="status-chip">Excluído</button>
             <button data-status="paused" class="status-chip">Pausado</button>
           </div>

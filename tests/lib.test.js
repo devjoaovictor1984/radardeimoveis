@@ -130,15 +130,17 @@ describe('buildGroupMetrics', () => {
     expect(groups[0].count).toBe(2);
   });
 
-  it('count conta apenas ativos (active, price_changed, sold)', () => {
+  it('count conta apenas ofertas (active, price_changed) — venda não entra no preço pedido', () => {
     const items = [
       makeItem('G1', 100000, 'active'),
       makeItem('G1', 200000, 'removed'),  // não conta
-      makeItem('G1', 300000, 'sold'),
+      makeItem('G1', 300000, 'sold'),     // v1.6: venda tem estatística própria
+      makeItem('G1', 150000, 'price_changed'),
     ];
     const [g] = buildGroupMetrics(items);
-    expect(g.count).toBe(2);   // active + sold
-    expect(g.total).toBe(3);
+    expect(g.count).toBe(2);   // active + price_changed
+    expect(g.total).toBe(4);
+    expect(g.prices).not.toContain(300000);
   });
 
   it('calcula mediana corretamente', () => {
@@ -261,10 +263,10 @@ describe('gatedRowCount', () => {
 //  ACTIVE_FOR_ANALYSIS
 // ══════════════════════════════════════════════════════════════
 describe('ACTIVE_FOR_ANALYSIS', () => {
-  it('inclui active, price_changed, sold', () => {
+  it('inclui só ofertas: active e price_changed (vendido fica fora)', () => {
     expect(ACTIVE_FOR_ANALYSIS.has('active')).toBe(true);
     expect(ACTIVE_FOR_ANALYSIS.has('price_changed')).toBe(true);
-    expect(ACTIVE_FOR_ANALYSIS.has('sold')).toBe(true);
+    expect(ACTIVE_FOR_ANALYSIS.has('sold')).toBe(false);
   });
 
   it('exclui removed, excluded, paused', () => {

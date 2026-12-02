@@ -7,6 +7,7 @@
    ═══════════════════════════════════════════════════════════ */
 
 import { buildClientPdfDocument } from './client-pdf.js';
+import { buildMarketComparison } from './valuation-engine.js';
 import {
   ACTIVE_FOR_ANALYSIS, STATUS_LABELS, STATUS_BADGE_CLASS, PORTAL_LABELS,
   formatCurrency, formatPercent, formatDate, daysSince,
@@ -237,7 +238,9 @@ function _secHead(config, branding, compact = false) {
 
 function _tableRow(item, group, deprRate) {
   const isActive = ACTIVE_FOR_ANALYSIS.has(item.status);
-  const price    = Number(item.priceCurrent ?? item.price);
+  const isSoldRow = item.status === 'sold';
+  // Venda: mostra o valor negociado (quando confirmado), nunca o preço pedido como se fosse venda
+  const price    = isSoldRow && Number(item.sale?.price) > 0 ? Number(item.sale.price) : Number(item.priceCurrent ?? item.price);
   const initial  = Number(item.priceInitial ?? price);
   const days     = daysSince(item.recordDate);
   const hasDepr  = deprRate > 0;
@@ -286,12 +289,48 @@ function _tableRow(item, group, deprRate) {
   return `<tr class="row--${tone}">
     <td><span class="cell-badge ${STATUS_BADGE_CLASS[item.status] || 'badge--paused'}">${STATUS_LABELS[item.status] || item.status}</span></td>
     <td class="cell-title">${item.url ? `<a href="${esc(item.url)}" target="_blank">${esc(item.title)}</a>` : esc(item.title)}${dupTag}${metaHtml}</td>
-    <td><div class="cell-price">${formatCurrency(price)}</div>${sqmCell}${deltaHtml}${historyHtml}</td>
+    <td><div class="cell-price">${isSoldRow && !(Number(item.sale?.price) > 0) ? 'Valor não confirmado' : formatCurrency(price)}</div>${sqmCell}${isSoldRow ? _soldCell(item) : deltaHtml + historyHtml}</td>
     <td>${vsMediana}</td>
     <td><span class="cell-badge cell-badge--class ${est.badgeClass}">${est.label}</span></td>
     <td><div class="days-badge">${days !== null ? `${days}d` : '—'}</div>${daysAlert}</td>
     ${deprCell}
   </tr>`;
+}
+
+function _soldCell(item) {
+  const sale = item.sale || {};
+  const parts = [];
+  if (sale.date) parts.push(`vendido em ${formatDate(sale.date)}`);
+  if (sale.lastAskingPrice > 0) parts.push(`anunciado ${formatCurrency(sale.lastAskingPrice)}`);
+  if (sale.price > 0 && sale.lastAskingPrice > 0) {
+    const d = 100 * (sale.lastAskingPrice - sale.price) / sale.lastAskingPrice;
+    parts.push(`${d >= 0 ? 'desconto' : 'acima'} ${Math.abs(d).toFixed(1).replace('.', ',')}%`);
+  }
+  if (sale.verification === 'pending') parts.push('pendente de verificação');
+  return parts.length ? `<div class="cell-initial cell-sold">${esc(parts.join(' · '))}</div>` : '';
+}
+
+// Ofertas × transações efetivadas do conjunto: estatísticas SEPARADAS
+function _marketCompareBlock(groupItems) {
+  const m = buildMarketComparison(groupItems);
+  if (!m.soldCount && !m.unconfirmed) return '';
+  const sqm = (s) => (s.count ? `${formatCurrency(s.median)}/m²` : '—');
+  const range = (s) => (s.count ? `${formatCurrency(s.p25)} – ${formatCurrency(s.p75)}` : '—');
+  const diff = m.groupDifferencePct;
+  return `
+<div class="market-compare">
+  <div class="market-compare__title">⚖️ Quanto se pede × quanto se paga</div>
+  <table class="market-compare__table">
+    <thead><tr><th></th><th class="mc-offer">Anunciados</th><th class="mc-sold">Vendidos</th></tr></thead>
+    <tbody>
+      <tr><th>Quantidade</th><td>${m.offerCount}</td><td>${m.soldCount}${m.unconfirmed ? ` <small>(+${m.unconfirmed} sem valor)</small>` : ''}</td></tr>
+      <tr><th>Mediana do valor total</th><td>${m.offerPrice.count ? formatCurrency(m.offerPrice.median) : '—'}</td><td>${m.soldPrice.count ? formatCurrency(m.soldPrice.median) : '—'}</td></tr>
+      <tr><th>Mediana R$/m²</th><td>${sqm(m.offerSqm)}</td><td>${sqm(m.soldSqm)}</td></tr>
+      <tr><th>P25 – P75 R$/m²</th><td>${range(m.offerSqm)}</td><td>${range(m.soldSqm)}</td></tr>
+    </tbody>
+  </table>
+  <p class="market-compare__note">${diff === null ? '' : `Os anúncios estão <strong>${Math.abs(diff).toFixed(1).replace('.', ',')}% ${diff >= 0 ? 'acima' : 'abaixo'}</strong> das vendas no R$/m² mediano — diferença entre grupos distintos, não é desconto de negociação. `}${m.pairCount ? `Desconto efetivamente observado em ${m.pairCount} venda${m.pairCount === 1 ? '' : 's'} com anúncio de origem: <strong>${m.pairDiscountPct.toFixed(1).replace('.', ',')}%</strong> (fator oferta ${m.pairFactor.toFixed(4).replace('.', ',')}).` : 'Nenhuma venda com o anúncio de origem registrado para medir o desconto real.'}</p>
+</div>`;
 }
 
 function _coverPage(items, config, branding, groups, active, sold, prices, medianAll) {
@@ -521,6 +560,7 @@ function _groupPage(groupItems, group, config, branding, deprRate, limited = fal
     <div class="stat-pill"><span class="stat-pill__value">${(group.min && group.max) ? formatCurrency(group.max - group.min) : '—'}</span><span class="stat-pill__label">Amplitude</span></div>
   </div>
   ${narrativeHtml}
+  ${_marketCompareBlock(groupItems)}
   ${sqmHtml}
   ${sinapiHtml}
   ${chartHtml}

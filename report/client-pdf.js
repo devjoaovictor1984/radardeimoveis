@@ -1,6 +1,7 @@
 const PREMIUM_URL = 'https://www.mercadopago.com.br/subscriptions/checkout?preapproval_plan_id=43f4ef735ea34f9bb52ca6ecbe5424ab';
 
-const MARKET_ANALYSIS_STATUSES = new Set(['active', 'price_changed', 'sold']);
+// Faixa estatística de ofertas: vendas efetivadas não entram (valor pedido ≠ valor pago)
+const MARKET_ANALYSIS_STATUSES = new Set(['active', 'price_changed']);
 const OPEN_MARKET_STATUSES = new Set(['active', 'price_changed']);
 
 const STATUS_LABELS = {

@@ -1,0 +1,23 @@
+name = "radar-imoveis-api"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+# mp.js usa node:crypto (HMAC do webhook)
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[vars]
+FIREBASE_PROJECT_ID = "radar-de-imoveis"
+MP_PREAPPROVAL_PLAN_ID = "43f4ef735ea34f9bb52ca6ecbe5424ab"
+CHECKOUT_BACK_URL = "https://radar-de-imoveis.web.app/assinatura-confirmada.html"
+
+# Conferência diária: 07:00 UTC = 04:00 em Brasília
+[triggers]
+crons = ["0 7 * * *"]
+
+[observability]
+enabled = true
+
+# Segredos — NUNCA aqui. Grave com:
+#   npx wrangler secret put MP_ACCESS_TOKEN
+#   npx wrangler secret put MP_WEBHOOK_SECRET
+#   npx wrangler secret put FIREBASE_SERVICE_ACCOUNT < caminho/da/chave.json

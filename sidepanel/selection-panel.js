@@ -15,6 +15,7 @@ import {
   selectionCode,
   dedupeSelectionIds,
   clampDepreciation,
+  isAvailableForClient,
 } from '../report/selection-lib.js';
 import { buildSelectionDocument } from '../report/selection-pdf.js';
 
@@ -208,6 +209,8 @@ export function createSelectionPanel(deps) {
 
     const parts = [`${ids.length} imóve${ids.length === 1 ? 'l' : 'is'}`];
     if (missing) parts.push(`${missing} excluído(s) da base`);
+    const unavailable = ids.filter((id) => !isAvailableForClient(byId.get(id))).length;
+    if (unavailable) parts.push(`${unavailable} vendido(s)/indisponível(is) fora do PDF`);
     $('sel-count').textContent = parts.join(' · ');
 
     // Plano gratuito: prévia com até N imóveis e sem salvar/imprimir (igual ao relatório)
@@ -262,6 +265,11 @@ export function createSelectionPanel(deps) {
   function addIds(ids) {
     const known = new Set(draft.itemIds);
     const before = draft.itemIds.length;
+    // Seleção para cliente: só oportunidades disponíveis (vendidos não entram)
+    const byId = new Map(deps.getItems().map((item) => [item.id, item]));
+    const skipped = ids.filter((id) => byId.has(id) && !isAvailableForClient(byId.get(id))).length;
+    ids = ids.filter((id) => !byId.has(id) || isAvailableForClient(byId.get(id)));
+    if (skipped) deps.showToast(`${skipped} imóve${skipped === 1 ? 'l vendido/indisponível ignorado' : 'is vendidos/indisponíveis ignorados'}: a seleção mostra só oportunidades disponíveis.`, 'info');
     for (const id of ids) {
       if (known.has(id)) continue;
       known.add(id);

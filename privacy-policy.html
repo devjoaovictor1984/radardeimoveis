@@ -67,7 +67,7 @@
       <h1>Radar de Imóveis</h1>
       <p class="lead">Esta política explica quais dados a extensão Radar de Imóveis trata, como esses dados são usados e o que não é feito com eles.</p>
       <div class="meta">
-        <span>Vigência: 04/04/2026</span>
+        <span>Vigência: 02/12/2026</span>
         <span>Produto: Extensão Chrome Radar de Imóveis</span>
         <span>Responsável: AGÊNCIA JVV</span><span>Repositório: devjoaovictor1984/radardeimoveis</span>
       </div>
@@ -80,8 +80,8 @@
     <article class="card">
       <h2>1. Resumo objetivo</h2>
       <p>O Radar de Imóveis foi desenvolvido para ajudar corretores de imóveis a cadastrar anúncios manualmente, organizar imóveis por conjunto comparável e visualizar informações estatísticas da própria base cadastrada pelo usuário.</p>
-      <p>Na versão atual, a extensão <strong>não cria conta de usuário</strong>, <strong>não exige login</strong>, <strong>não vende dados</strong>, <strong>não compartilha dados com terceiros</strong> e <strong>não envia automaticamente a base cadastrada para servidores externos</strong>.</p>
-      <div class="note">Os dados ficam armazenados localmente no navegador por meio do <code>chrome.storage.local</code>, para permitir o funcionamento da extensão no próprio dispositivo do usuário.</div>
+      <p>A extensão <strong>não vende dados</strong>, <strong>não compartilha dados com terceiros</strong> e <strong>não envia a base de imóveis cadastrada para servidores externos</strong>. O login com Google é opcional e serve para identificar o plano do usuário (gratuito ou Premium). A verificação de CPF é opcional e serve apenas para liberar os laudos gratuitos (ver seção 4-A).</p>
+      <div class="note">A base de imóveis fica armazenada localmente no navegador por meio do <code>chrome.storage.local</code>, para permitir o funcionamento da extensão no próprio dispositivo do usuário.</div>
     </article>
 
     <article class="card">
@@ -115,9 +115,19 @@
     </article>
 
     <article class="card">
+      <h2>4-A. Conta, CPF e laudos verificáveis</h2>
+      <p><strong>Conta.</strong> Ao entrar com Google, guardamos no Google Firebase (Firestore) o identificador da conta, o e-mail, o nome exibido, o plano contratado e as datas de criação e de último acesso.</p>
+      <p><strong>CPF (opcional).</strong> Para liberar os laudos gratuitos, o usuário pode verificar o CPF. O número do CPF <strong>não é enviado nem armazenado</strong>: a extensão calcula no próprio navegador um código irreversível (hash SHA-256) e envia só esse código e os 2 últimos dígitos, para exibição. Esse código é usado exclusivamente para impedir que o mesmo CPF seja vinculado a mais de uma conta no plano gratuito. Ele não é lido pela extensão, não é exibido a outros usuários e não é usado para nenhuma outra finalidade. Base legal: legítimo interesse na prevenção a fraude e consentimento do titular, dado no momento da verificação (LGPD, art. 7º, I e IX).</p>
+      <p><strong>Assinatura Premium.</strong> O pagamento é feito no Mercado Pago; a extensão não vê nem guarda dados de cartão. Para liberar e encerrar o Premium automaticamente, guardamos o status da assinatura, o identificador dela no Mercado Pago, a data da próxima cobrança e o e-mail usado no pagamento.</p>
+      <p><strong>Créditos.</strong> Guardamos quantos laudos gratuitos a conta já emitiu, para que o limite valha em qualquer computador e não seja reiniciado ao reinstalar a extensão.</p>
+      <p><strong>Laudos emitidos.</strong> Cada laudo emitido recebe um número (ex.: RI-7K3P-9QXA). Para que quem recebe o laudo possa conferir a autenticidade, registramos com esse número apenas dados que já estão impressos no próprio laudo: título e localização (bairro e cidade) do imóvel avaliado, área, valor estimado, nome e CRECI do profissional, data de emissão e tipo de plano. Qualquer pessoa que tenha o número pode consultá-los na página de verificação. Esses dados não podem ser listados nem pesquisados sem o número.</p>
+      <p><strong>Seus direitos.</strong> O titular pode pedir acesso, correção ou exclusão desses dados pelo contato da seção 11. A exclusão do vínculo de CPF encerra o acesso aos laudos gratuitos daquela conta.</p>
+    </article>
+
+    <article class="card">
       <h2>5. Compartilhamento de dados</h2>
       <p>A AGÊNCIA JVV não vende, aluga ou transfere os dados cadastrados na extensão para terceiros fora dos casos exigidos por lei.</p>
-      <p>Na versão atual, a extensão não possui integração com servidor próprio, não possui painel online vinculado à extensão e não envia automaticamente os dados do usuário para base externa.</p>
+      <p>A base de imóveis não é enviada para servidor externo. Os únicos dados guardados fora do dispositivo são os da seção 4-A, mantidos no Google Firebase, que atua como operador de dados (infraestrutura) e não os usa para finalidade própria.</p>
     </article>
 
     <article class="card">
@@ -128,7 +138,10 @@
       <h3>Permissão <code>sidePanel</code></h3>
       <p>Usada para abrir a interface principal da extensão no painel lateral do Chrome, que é onde o usuário visualiza, cadastra, edita e consulta seus imóveis e comparáveis.</p>
 
-      <p>A extensão não solicita permissões excessivas como acesso ao histórico completo de navegação, cookies, identidade, downloads, abas, geolocalização ou leitura ampla de páginas, na versão atual.</p>
+      <h3>Permissão <code>identity</code></h3>
+      <p>Usada apenas para o login opcional com Google (identificar o plano da conta).</p>
+
+      <p>A extensão não solicita permissões excessivas como acesso ao histórico completo de navegação, cookies, downloads, geolocalização ou leitura ampla de páginas.</p>
     </article>
 
     <article class="card">

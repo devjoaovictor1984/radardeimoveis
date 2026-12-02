@@ -6,11 +6,13 @@
 
 import { normalizeProperty } from '../shared/property.js';
 
-export const ACTIVE_FOR_ANALYSIS = new Set(['active', 'price_changed', 'sold']);
+// Estatística de OFERTAS (preço pedido). Vendas efetivadas têm estatística própria,
+// com o valor negociado (valuation-engine.buildMarketComparison) — nunca misturadas.
+export const ACTIVE_FOR_ANALYSIS = new Set(['active', 'price_changed']);
 
 export const STATUS_LABELS = {
   active: 'Ativo', price_changed: 'Preço alterado', removed: 'Removido',
-  sold: 'Vendido', excluded: 'Excluído', paused: 'Pausado',
+  sold: 'Vendido', excluded: 'Excluído', paused: 'Pausado', unknown: 'Desconhecida',
 };
 
 export const STATUS_BADGE_CLASS = {
@@ -20,13 +22,14 @@ export const STATUS_BADGE_CLASS = {
 
 export const PORTAL_LABELS = {
   manual: 'Manual', olx: 'OLX', vivareal: 'Viva Real',
-  chavesnamao: 'Chaves na Mão', zapimoveis: 'ZAP Imóveis', outro: 'Outro',
+  chavesnamao: 'Chaves na Mão', zapimoveis: 'ZAP Imóveis', imovelweb: 'ImovelWeb', outro: 'Outro',
 };
 
 // ── Formatação ────────────────────────────────────────────────
 export function formatCurrency(value) {
+  if (value === null || value === undefined || value === '') return '—';
   const n = Number(value);
-  if (!n && n !== 0) return '—';
+  if (!Number.isFinite(n)) return '—';
   return new Intl.NumberFormat('pt-BR', {
     style: 'currency', currency: 'BRL', maximumFractionDigits: 0,
   }).format(n);

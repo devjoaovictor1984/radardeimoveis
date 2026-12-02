@@ -1,0 +1,173 @@
+rules_version = '2';
+
+// ════════════════════════════════════════════════════════════════
+//  Radar de Imóveis — regras do Firestore
+//
+//  1) `plan` e `role` NUNCA são escritos pelo próprio usuário.
+//     Quem escreve: o backend (Admin SDK ignora estas regras) ou um
+//     admin (role == 'admin') pelo painel.
+//
+//  2) Free verificado (CPF) — sem Cloud Functions, tudo aqui:
+//     - cpf_index/{sha256} garante 1 CPF = 1 conta (create falha se
+//       o documento já existe). O CPF nunca é gravado em claro.
+//     - users/{uid}.trialUsed só sobe de 1 em 1, só junto com a
+//       criação de um reports/{id} do tipo 'trial', e só enquanto
+//       trialUsed < trialLimit (padrão TRIAL_DEFAULT_LIMIT).
+//     Como a contagem mora aqui e não no navegador, desinstalar e
+//     reinstalar a extensão não devolve crédito nenhum.
+//
+//  3) reports/{id} é público por `get` (página de verificação do
+//     laudo), mas não pode ser listado nem alterado pelo usuário.
+// ════════════════════════════════════════════════════════════════
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Precisa bater com PLAN_LIMITS.free.trialReports (firebase/config.js)
+    function TRIAL_DEFAULT_LIMIT() { return 3; }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && exists(userPath(request.auth.uid))
+        && get(userPath(request.auth.uid)).data.role == 'admin';
+    }
+
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // ── users ─────────────────────────────────────────────────────
+
+    // Perfil comum: o cliente só mexe nestes campos (lista de permissão).
+    function isProfileUpdate() {
+      return changedKeys().hasOnly(['email', 'displayName', 'lastSeenAt']);
+    }
+
+    // Vincular CPF: uma única vez, junto com a criação do cpf_index.
+    function isCpfRegistration(uid) {
+      let after = request.resource.data;
+      return !('cpfHash' in resource.data)
+        && changedKeys().hasOnly(['cpfHash', 'cpfLast2', 'cpfVerifiedAt'])
+        && after.cpfHash is string && after.cpfHash.matches('^[0-9a-f]{64}$')
+        && after.cpfLast2 is string && after.cpfLast2.matches('^[0-9]{2}$')
+        && after.cpfVerifiedAt == request.time
+        && getAfter(/databases/$(database)/documents/cpf_index/$(after.cpfHash)).data.uid == uid;
+    }
+
+    // Gastar 1 laudo gratuito: +1, com CPF, dentro do limite, e só
+    // junto com a criação do laudo 'trial' apontado em lastReportId.
+    function isTrialConsumption(uid) {
+      let before = resource.data.get('trialUsed', 0);
+      let after = request.resource.data;
+      let reportPath = /databases/$(database)/documents/reports/$(after.lastReportId);
+      return changedKeys().hasOnly(['trialUsed', 'lastReportId'])
+        && ('cpfHash' in resource.data)
+        && after.trialUsed == before + 1
+        && before < resource.data.get('trialLimit', TRIAL_DEFAULT_LIMIT())
+        && after.lastReportId is string
+        && after.lastReportId != resource.data.get('lastReportId', '')
+        && !exists(reportPath)
+        && getAfter(reportPath).data.uid == uid
+        && getAfter(reportPath).data.kind == 'trial';
+    }
+
+    match /users/{userId} {
+      allow read: if isAdmin() || isOwner(userId);
+
+      // Criação: só o próprio usuário, sempre 'free', sem role e sem
+      // campos de CPF/crédito pré-preenchidos.
+      allow create: if isOwner(userId)
+                    && request.resource.data.plan == 'free'
+                    && request.resource.data.keys().hasOnly(
+                         ['email', 'displayName', 'plan', 'createdAt', 'lastSeenAt']);
+
+      allow update: if isAdmin()
+                    || (isOwner(userId) && isProfileUpdate())
+                    || (isOwner(userId) && isCpfRegistration(userId))
+                    || (isOwner(userId) && isTrialConsumption(userId));
+
+      allow delete: if false;
+    }
+
+    // ── cpf_index/{sha256(cpf)} → { uid } ─────────────────────────
+    // Nenhum cliente lê: não dá para descobrir de quem é um CPF.
+    match /cpf_index/{hash} {
+      allow create: if isSignedIn()
+                    && hash.matches('^[0-9a-f]{64}$')
+                    && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+                    && request.resource.data.uid == request.auth.uid
+                    && request.resource.data.createdAt == request.time
+                    && !('cpfHash' in get(userPath(request.auth.uid)).data)
+                    && getAfter(userPath(request.auth.uid)).data.cpfHash == hash;
+      allow read, delete: if isAdmin();
+      allow update: if false;
+    }
+
+    // ── reports/{RI-XXXX-XXXX} — laudos emitidos ──────────────────
+    function isValidReport(reportId) {
+      let d = request.resource.data;
+      return reportId.matches('^RI-[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$')
+        && d.keys().hasOnly(['uid', 'kind', 'type', 'issuedAt', 'title', 'propertyType',
+                             'neighborhood', 'city', 'area', 'value', 'brokerName',
+                             'brokerCreci', 'fingerprint'])
+        && d.uid == request.auth.uid
+        && d.type == 'appraisal'
+        && d.issuedAt == request.time
+        && (!('title' in d) || (d.title is string && d.title.size() <= 120))
+        && (!('propertyType' in d) || (d.propertyType is string && d.propertyType.size() <= 40))
+        && (!('neighborhood' in d) || (d.neighborhood is string && d.neighborhood.size() <= 120))
+        && (!('city' in d) || (d.city is string && d.city.size() <= 120))
+        && (!('brokerName' in d) || (d.brokerName is string && d.brokerName.size() <= 120))
+        && (!('brokerCreci' in d) || (d.brokerCreci is string && d.brokerCreci.size() <= 40))
+        && (!('fingerprint' in d) || (d.fingerprint is string && d.fingerprint.size() <= 64))
+        && (!('area' in d) || d.area is number)
+        && (!('value' in d) || d.value is number);
+    }
+
+    function isPremiumIssue() {
+      return request.resource.data.kind == 'premium'
+        && get(userPath(request.auth.uid)).data.plan == 'premium';
+    }
+
+    // O laudo 'trial' só nasce junto com o +1 em users (ver isTrialConsumption).
+    function isTrialIssue(reportId) {
+      let before = get(userPath(request.auth.uid)).data;
+      let after = getAfter(userPath(request.auth.uid)).data;
+      return request.resource.data.kind == 'trial'
+        && after.get('lastReportId', '') == reportId
+        && after.get('trialUsed', 0) == before.get('trialUsed', 0) + 1;
+    }
+
+    match /reports/{reportId} {
+      // Verificação pública pelo número impresso no laudo.
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+                    && isValidReport(reportId)
+                    && (isPremiumIssue() || isTrialIssue(reportId));
+      // Admin pode revogar (revoked: true) ou apagar um laudo.
+      allow update, delete: if isAdmin();
+    }
+
+    // Coleções internas do backend — nenhum acesso pelo cliente.
+    match /mp_events/{eventId}  { allow read, write: if false; }
+    // Pagamento sem conta correspondente: o admin vê no painel e vincula
+    // pelo backend (adminPlan). Ninguém grava pelo cliente.
+    match /mp_pending/{emailKey} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+  }
+}

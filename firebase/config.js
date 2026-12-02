@@ -29,6 +29,13 @@
  *  }
  */
 
+// Cliente OAuth "Aplicativo da Web" do projeto (Google Cloud → Credenciais).
+// Usado no login com ESCOLHA DE CONTA (launchWebAuthFlow). Precisa ter como
+// URI de redirecionamento autorizado: https://<id-da-extensão>.chromiumapp.org/
+// (hoje https://bclmnbflflgjhhhflcafdchjdmkdimmm.chromiumapp.org/).
+// Vazio = usa só chrome.identity.getAuthToken (conta do perfil do Chrome).
+export const GOOGLE_WEB_CLIENT_ID = '102843795989-nej03ejomjuvpu3417fkcpre46842fdu.apps.googleusercontent.com';
+
 export const FIREBASE_CONFIG = {
   apiKey:    'AIzaSyBVvRDw7t8GMMaUU4zY-SThxMG_MnT8eq8',
   projectId: 'radar-de-imoveis',
@@ -40,32 +47,45 @@ export const PLAN_LIMITS = {
     maxProperties: 20,
     reportGroups:  1,     // grupos visíveis no relatório (restante fica bloqueado)
     selectionItems: 3,    // imóveis na prévia da Seleção para Cliente (salvar PDF é Premium)
+    appraisalComparables: 3, // comparáveis usados na prévia do Laudo de Avaliação (salvar PDF é Premium)
+    photosPerProperty: 1,  // fotos enviadas por imóvel (capa); galeria completa é Premium
     warnAt:        18,    // avisa quando faltam 2 slots
+    // Laudos completos (com marca d'água) para quem verificou o CPF.
+    // Precisa bater com TRIAL_DEFAULT_LIMIT em firestore.rules.
+    trialReports:  3,
   },
   premium: {
     maxProperties: Infinity,
     reportGroups:  Infinity,
     selectionItems: Infinity,
+    appraisalComparables: Infinity,
+    photosPerProperty: 5,
   },
 };
 
 // ── Backend (Cloud Functions via Firebase Hosting) ──────
 // Liberação automática do Premium pelo webhook do Mercado Pago.
 //
-// DESLIGADO por enquanto: a liberação é manual pelo painel admin
-// (extensão ou https://radar-de-imoveis.web.app/admin no celular).
-// Para ligar: fazer o deploy das functions + rewrites do Hosting
-// (ver functions/README.md) e trocar esta flag para true.
-export const BACKEND_ENABLED = false;
+// LIGADO: pagou → premium, parou de pagar → free, sozinho.
+// O admin continua podendo fixar Premium/Free à mão (planOverride),
+// pelo painel da extensão ou por https://radar-de-imoveis.web.app/admin.
+// Backend: Cloudflare Worker (worker/), que grava no Firestore com a conta
+// de serviço — o Firebase continua no plano Spark. Ver worker/README.md.
+// Com false, volta ao modo 100% manual (o admin grava 'plan' direto).
+export const BACKEND_ENABLED = true;
 
-// URLs estáveis: o Hosting faz rewrite para as functions em
-// southamerica-east1, então o ID gerado da function não vaza pra cá.
-export const FUNCTIONS_BASE = 'https://radar-de-imoveis.web.app';
+// Endereço do Worker (precisa estar também em host_permissions do manifest).
+export const FUNCTIONS_BASE = 'https://radar-imoveis-api.eu-joaovictorvieira.workers.dev';
 
 export const ENDPOINTS = {
   claimPlan: `${FUNCTIONS_BASE}/api/claim-plan`,
   checkout:  `${FUNCTIONS_BASE}/api/checkout`,
+  adminPlan: `${FUNCTIONS_BASE}/api/admin-plan`,
 };
+
+// Página pública de verificação de laudos (Firebase Hosting, plano Spark).
+// O número impresso no laudo abre aqui: VERIFY_BASE_URL + 'RI-XXXX-XXXX'.
+export const VERIFY_BASE_URL = 'https://radar-de-imoveis.web.app/v/';
 
 // Link estático do plano no Mercado Pago.
 // Usado como fallback quando o backend não consegue gerar um checkout

@@ -1,7 +1,19 @@
-import { signInWithGoogle, signOut as firebaseSignOut, fetchUserPlan, fetchUserRole, ensureUserDocument, adminListUsers, adminUpdateUserPlan, refreshIdToken, claimPlan, createSubscriptionCheckout } from '../firebase/api.js';
+import { signInWithGoogle, signOut as firebaseSignOut, fetchUserPlan, fetchUserRole, fetchUserProfile, ensureUserDocument, adminListUsers, adminSetPlanMode, adminSetTrialLimit, refreshIdToken, claimPlan, createSubscriptionCheckout, registerCpf, issueReport } from '../firebase/api.js';
+import { describePlan } from '../shared/plan-status.js';
+import { cleanCpf, cpfHash, formatCpfInput, isValidCpf, maskedCpf, trialStatus } from '../shared/trial.js';
 import { PLAN_LIMITS, MERCADO_PAGO_FALLBACK_URL } from '../firebase/config.js';
-import { normalizeProperty, matchesFilters, hasActiveFilters, EMPTY_FILTERS, PROPERTY_TYPE_LABELS } from '../shared/property.js';
+import {
+  normalizeProperty, matchesFilters, hasActiveFilters, EMPTY_FILTERS, PROPERTY_TYPE_LABELS,
+  commercialStatus, isSold, isSaleLocked, registerSale, undoSale, effectivePrice, normalizeSale,
+  matchesSaleFilters, hasActiveSaleFilters, EMPTY_SALE_FILTERS, compareSalesByDate, saleAgeDays,
+  SALE_SOURCE_LABELS, VERIFICATION_LABELS, PAYMENT_LABELS, AREA_TYPE_LABELS, pairedOfferFactor,
+} from '../shared/property.js';
+import { buildMarketComparison } from '../report/valuation-engine.js';
+import { buildCsv } from '../shared/csv.js';
+import { PHOTO_STORAGE_KEY, mergePhotoMaps, normalizePhotoList, normalizePhotoMap, photoLimit, withPhotos } from '../shared/photos.js';
+import { createPhotoGallery } from './photo-utils.js';
 import { createSelectionPanel } from './selection-panel.js';
+import { createAppraisalPanel } from './appraisal-panel.js';
 
 const STORAGE_KEY = 'properties';
 const GROUP_STORAGE_KEY = 'propertyGroups';
@@ -22,7 +34,8 @@ const STATUS_LABELS = {
   removed: 'Removido',
   sold: 'Vendido',
   excluded: 'Excluído',
-  paused: 'Pausado'
+  paused: 'Pausado',
+  unknown: 'Situação desconhecida'
 };
 
 const PORTAL_LABELS = {
@@ -35,7 +48,9 @@ const PORTAL_LABELS = {
   outro: 'Outro'
 };
 
-const ACTIVE_FOR_ANALYSIS = new Set(['active', 'price_changed', 'sold']);
+// Estatísticas de OFERTA: só anúncios em oferta. Vendas têm estatística própria
+// (valor efetivo), nunca misturada com preço pedido.
+const ACTIVE_FOR_ANALYSIS = new Set(['active', 'price_changed']);
 
 // Filtros de captação: campo do estado → id do input no painel.
 // Fica no topo: bindFilterEvents roda dentro do init(), antes do fim do módulo.
@@ -44,6 +59,8 @@ const FILTER_INPUTS = {
   priceMax: 'flt-price-max',
   areaMin: 'flt-area-min',
   areaMax: 'flt-area-max',
+  sqmMin: 'flt-sqm-min',
+  sqmMax: 'flt-sqm-max',
   bedroomsMin: 'flt-bedrooms',
   parkingMin: 'flt-parking',
   propertyType: 'flt-type',
@@ -52,6 +69,10 @@ const FILTER_INPUTS = {
 };
 
 const TEXT_FILTERS = new Set(['propertyType', 'portal', 'place']);
+
+// Galerias de fotos (formulário e diálogo de venda). No topo: init() roda antes do fim do módulo.
+let formGallery = null;
+let saleGallery = null;
 
 const state = {
   items: [],
@@ -62,6 +83,10 @@ const state = {
   listFilterGroupKey: null,
   searchQuery: '',
   statusFilter: null,       // null = todos; string = status específico
+  commercialFilter: 'all',  // 'all' | 'offer' | 'sold' (Todos | Anunciados | Vendidos)
+  saleFilters: { ...EMPTY_SALE_FILTERS },
+  saleDialogId: null,       // imóvel com o diálogo "Registrar venda" aberto
+  photos: {},               // fotos enviadas: id → [data URL] (chave própria no storage)
   sortOrder: 'price-desc',  // 'price-desc'|'price-asc'|'date-desc'|'date-asc'|'days-desc'|'sqm-asc'
   bulkMode: false,
   bulkSelection: new Set(),
@@ -79,6 +104,11 @@ const authState = {
   plan: 'free',      // 'free' | 'premium'
   planStatus: '',    // status da assinatura no Mercado Pago
   role: '',          // '' | 'admin'
+  idTokenAt: 0,      // quando o idToken foi obtido (expira em 1h)
+  cpfVerified: false, // CPF vinculado (Free verificado)
+  cpfLast2: '',
+  trialUsed: 0,      // laudos gratuitos já emitidos (fonte: Firestore)
+  trialLimit: null,  // null = padrão do plano; admin pode dar cortesia
   loaded: false,
   firestoreOk: undefined,
   firestoreError: null,
@@ -152,13 +182,25 @@ const els = {
     tagline: document.querySelector('#tagline'),
     notes: document.querySelector('#notes'),
     area: document.querySelector('#area'),
+    areaType: document.querySelector('#area-type'),
     condoName: document.querySelector('#condo-name'),
+    salePrice: document.querySelector('#sale-price'),
+    saleDate: document.querySelector('#sale-date'),
+    saleSource: document.querySelector('#sale-source'),
+    saleVerification: document.querySelector('#sale-verification'),
+    saleOriginalAsking: document.querySelector('#sale-original-asking'),
+    saleLastAsking: document.querySelector('#sale-last-asking'),
+    salePayment: document.querySelector('#sale-payment'),
+    saleGoods: document.querySelector('#sale-goods'),
+    saleFurnished: document.querySelector('#sale-furnished'),
+    saleSwap: document.querySelector('#sale-swap'),
+    saleNotes: document.querySelector('#sale-notes'),
   }
 };
 
 // Seleção para cliente (captação). Criada antes do init: bindEvents já a referencia.
 const selectionPanel = createSelectionPanel({
-  getItems: () => state.items,
+  getItems: () => withPhotos(state.items, state.photos),
   getFilteredItems: () => getFilteredItems(),
   getBulkSelectionIds: () => [...state.bulkSelection],
   getPlan: () => authState.plan || 'free',
@@ -168,6 +210,28 @@ const selectionPanel = createSelectionPanel({
     const index = state.items.findIndex((item) => item.id === id);
     if (index < 0) return;
     state.items[index] = normalizeItem({ ...state.items[index], condoName, updatedAt: new Date().toISOString() });
+    await persistItems();
+  },
+  showToast: (message, tone) => showToast(message, tone),
+  confirmDialog: (options) => confirmDialog(options),
+  formatCurrency: (value) => formatCurrency(value),
+});
+
+// Laudo de avaliação (imóvel avaliando × comparáveis)
+const appraisalPanel = createAppraisalPanel({
+  getItems: () => withPhotos(state.items, state.photos),
+  getFilteredItems: () => getFilteredItems(),
+  getBulkSelectionIds: () => [...state.bulkSelection],
+  getPlan: () => authState.plan || 'free',
+  getTrial: () => currentTrialStatus(),
+  onVerifyCpf: () => openCpfModal(),
+  issueReport: (args) => issueAppraisalReport(args),
+  onOpen: () => closeAllPanels(),
+  onUpgrade: () => openUpgradePage(),
+  saveArea: async (id, area) => {
+    const index = state.items.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    state.items[index] = normalizeItem({ ...state.items[index], area, updatedAt: new Date().toISOString() });
     await persistItems();
   },
   showToast: (message, tone) => showToast(message, tone),
@@ -190,6 +254,7 @@ async function init() {
   await initAuth();           // carrega sessão antes de renderizar
   await loadItems();
   await selectionPanel.init();
+  await appraisalPanel.init();
   fillToday();
   populateGroupOptions();
   bindCaptureListeners();
@@ -203,6 +268,12 @@ async function init() {
 
 function bindEvents() {
   els.toggleForm.addEventListener('click', () => toggleFormPanel());
+  document.getElementById('toggle-sold-form')?.addEventListener('click', () => openSoldForm());
+  populateSaleSelects();
+  initPhotoGalleries();
+  els.fields.status.addEventListener('change', () => syncSaleFields());
+  bindCommercialEvents();
+  bindSaleModalEvents();
   els.toggleTutorial.addEventListener('click', () => toggleTutorialPanel());
   els.closeTutorial.addEventListener('click', () => closeTutorialPanel());
   els.cancelEdit.addEventListener('click', () => closeAndResetForm());
@@ -212,6 +283,10 @@ function bindEvents() {
   document.querySelector('#toggle-selection').addEventListener('click', () => selectionPanel.toggle());
   document.getElementById('bulk-to-selection')?.addEventListener('click', () => selectionPanel.open([...state.bulkSelection]));
   document.getElementById('filters-to-selection')?.addEventListener('click', () => selectionPanel.open(getFilteredItems().map((item) => item.id)));
+
+  // Laudo de avaliação
+  document.querySelector('#toggle-appraisal').addEventListener('click', () => appraisalPanel.toggle());
+  document.getElementById('bulk-to-appraisal')?.addEventListener('click', () => appraisalPanel.open([...state.bulkSelection]));
 
   // Export PDF
   document.querySelector('#toggle-export').addEventListener('click', () => toggleExportPanel());
@@ -380,8 +455,9 @@ function renderVerificationStatus(job) {
 }
 
 async function startGroupVerification(group) {
+  // Vendas registradas não são verificadas: o anúncio pode seguir no ar após o fechamento
   const itemsToCheck = state.items.filter(
-    (item) => normalizeGroupKey(item.groupKey) === group.key && item.url
+    (item) => normalizeGroupKey(item.groupKey) === group.key && item.url && !isSaleLocked(item)
   );
 
   if (itemsToCheck.length === 0) {
@@ -432,6 +508,7 @@ function bindAuthEvents() {
   document.getElementById('btn-signin')?.addEventListener('click', handleSignIn);
   document.getElementById('btn-signout')?.addEventListener('click', handleSignOut);
   document.getElementById('btn-upgrade')?.addEventListener('click', openUpgradePage);
+  bindCpfEvents();
   document.getElementById('btn-upgrade-bar')?.addEventListener('click', openUpgradePage);
   const mpBtn = document.getElementById('btn-upgrade-mp');
   if (mpBtn) {
@@ -491,6 +568,7 @@ async function initAuth() {
       showAuthState('user');
       // Atualiza plano em background sem travar a UI
       refreshPlanInBackground();
+      resumePendingUpgrade();
     } else {
       authState.loaded = true;
       showAuthState('login');
@@ -511,6 +589,7 @@ async function refreshPlanInBackground() {
         const renewed = await refreshIdToken(authState.refreshToken);
         authState.idToken     = renewed.idToken;
         authState.refreshToken = renewed.refreshToken;
+        authState.idTokenAt   = Date.now();
         await persistSession();
       } catch (refreshErr) {
         console.warn('[Radar] Falha ao renovar token, tentando com token atual:', refreshErr?.message);
@@ -520,14 +599,17 @@ async function refreshPlanInBackground() {
     // pelo webhook antes deste usuário existir. Se estiver fora do ar,
     // cai na leitura direta do Firestore.
     const claimed = await claimPlan(authState.idToken);
-    const plan = claimed?.plan || await fetchUserPlan(authState.uid, authState.idToken);
+    const profile = await fetchUserProfile(authState.uid, authState.idToken);
+    const plan = claimed?.plan || profile.plan;
     if (claimed?.planStatus) authState.planStatus = claimed.planStatus;
-    if (plan !== authState.plan) {
+    const trialChanged = applyTrialProfile(profile);
+    if (plan !== authState.plan || trialChanged) {
       authState.plan = plan;
       await persistSession();
       showAuthState('user');
       updatePlanLimitBar();
       render();
+      appraisalPanel.refreshIfOpen();
     }
   } catch (err) {
     // Token expirado ou sem rede — mantém plano cacheado, não sobrescreve com 'free'
@@ -544,15 +626,18 @@ async function handleSignIn() {
     authState.displayName = result.displayName || result.email?.split('@')[0] || 'Usuário';
     authState.idToken     = result.idToken;
     authState.refreshToken = result.refreshToken || null;
+    authState.idTokenAt   = Date.now();
     authState.loaded      = true;
 
-    // Garante documento no Firestore e busca plano + role
+    // Garante documento no Firestore e busca plano + role + créditos
     const syncResult = await ensureUserDocument(authState.uid, authState.email, authState.displayName, authState.idToken);
     // Reivindica assinatura paga antes deste primeiro login (webhook → mp_pending).
     const claimed = await claimPlan(authState.idToken);
-    authState.plan         = claimed?.plan || await fetchUserPlan(authState.uid, authState.idToken);
+    const profile = await fetchUserProfile(authState.uid, authState.idToken);
+    authState.plan         = claimed?.plan || profile.plan;
     authState.planStatus   = claimed?.planStatus || '';
-    authState.role         = await fetchUserRole(authState.uid, authState.idToken);
+    authState.role         = profile.role;
+    applyTrialProfile(profile);
     authState.firestoreOk  = syncResult.ok;
     authState.firestoreError = syncResult.error || null;
 
@@ -590,7 +675,188 @@ async function persistSession() {
       plan:         authState.plan,
       planStatus:   authState.planStatus || '',
       role:         authState.role || '',
+      idTokenAt:    authState.idTokenAt || 0,
+      // Só cache de exibição: quem decide se há crédito é o Firestore.
+      cpfVerified:  Boolean(authState.cpfVerified),
+      cpfLast2:     authState.cpfLast2 || '',
+      trialUsed:    authState.trialUsed || 0,
+      trialLimit:   authState.trialLimit ?? null,
     }
+  });
+}
+
+// ══════════════════════════════════════════════════════════════
+//  FREE VERIFICADO (CPF) E LAUDOS NUMERADOS
+// ══════════════════════════════════════════════════════════════
+
+/** Copia CPF/créditos do perfil do Firestore. Retorna true se algo mudou. */
+function applyTrialProfile(profile) {
+  if (!profile) return false;
+  const before = JSON.stringify([authState.cpfVerified, authState.cpfLast2, authState.trialUsed, authState.trialLimit, authState.role]);
+  authState.cpfVerified = Boolean(profile.cpfVerified);
+  authState.cpfLast2    = profile.cpfLast2 || '';
+  authState.trialUsed   = Number(profile.trialUsed) || 0;
+  authState.trialLimit  = profile.trialLimit ?? null;
+  if (typeof profile.role === 'string') authState.role = profile.role;
+  return before !== JSON.stringify([authState.cpfVerified, authState.cpfLast2, authState.trialUsed, authState.trialLimit, authState.role]);
+}
+
+function currentTrialStatus() {
+  return trialStatus({
+    uid: authState.uid,
+    plan: authState.plan,
+    cpfVerified: authState.cpfVerified,
+    trialUsed: authState.trialUsed,
+    trialLimit: authState.trialLimit ?? undefined,
+  });
+}
+
+/** idToken válido para escrever no Firestore (expira em 1h; renova com folga). */
+async function freshIdToken() {
+  const age = Date.now() - (authState.idTokenAt || 0);
+  if (authState.refreshToken && age > 45 * 60 * 1000) {
+    const renewed = await refreshIdToken(authState.refreshToken);
+    authState.idToken      = renewed.idToken;
+    authState.refreshToken = renewed.refreshToken;
+    authState.idTokenAt    = Date.now();
+    await persistSession();
+  }
+  return authState.idToken;
+}
+
+/** Relê o perfil no Firestore (créditos podem ter mudado em outro computador). */
+async function reloadTrialProfile() {
+  const token = await freshIdToken();
+  const profile = await fetchUserProfile(authState.uid, token);
+  authState.plan = profile.plan;
+  applyTrialProfile(profile);
+  await persistSession();
+  showAuthState('user');
+  return profile;
+}
+
+/**
+ * Registra o laudo no Firestore e devolve { reportId, issuedAt, kind }.
+ * Free: gasta 1 crédito (as regras recusam se não houver).
+ */
+async function issueAppraisalReport({ reportId, pub }) {
+  if (!authState.uid) throw new Error('Entre com o Google para emitir o laudo.');
+  const kind = authState.plan === 'premium' ? 'premium' : 'trial';
+  // Lê o valor real do servidor antes: evita usar um contador velho do cache.
+  if (kind === 'trial') await reloadTrialProfile().catch(() => {});
+  if (kind === 'trial' && currentTrialStatus().status !== 'trial') {
+    throw new Error(currentTrialStatus().status === 'needs-cpf'
+      ? 'Verifique seu CPF para usar os laudos gratuitos.'
+      : 'Seus laudos gratuitos acabaram. Assine o Premium para continuar emitindo.');
+  }
+  const token = await freshIdToken();
+  const result = await issueReport(authState.uid, { reportId, kind, trialUsed: authState.trialUsed, pub }, token);
+  if (kind === 'trial') {
+    authState.trialUsed += 1;
+    await persistSession();
+    showAuthState('user');
+  }
+  return { ...result, kind };
+}
+
+function renderTrialChip() {
+  const chip = document.getElementById('auth-trial');
+  if (!chip) return;
+  const t = currentTrialStatus();
+  chip.classList.toggle('hidden', t.status === 'premium' || t.status === 'needs-login');
+  chip.dataset.status = t.status;
+  const text = document.getElementById('auth-trial-text');
+  const btn = document.getElementById('btn-verify-cpf');
+  if (t.status === 'needs-cpf') {
+    text.textContent = `Verifique seu CPF e ganhe ${t.limit} laudos completos grátis.`;
+    btn.classList.remove('hidden');
+  } else if (t.status === 'trial') {
+    text.textContent = `Laudos grátis: ${t.remaining} de ${t.limit} restantes · CPF ${maskedCpf(authState.cpfLast2)}`;
+    btn.classList.add('hidden');
+  } else if (t.status === 'exhausted') {
+    text.textContent = `Você usou os ${t.limit} laudos grátis. Assine o Premium para emitir sem limite.`;
+    btn.classList.add('hidden');
+  }
+}
+
+function openCpfModal() {
+  if (!authState.uid) {
+    showToast('Entre com o Google primeiro.', 'info');
+    return;
+  }
+  if (authState.cpfVerified) {
+    showToast(`Seu CPF ${maskedCpf(authState.cpfLast2)} já está verificado.`, 'info');
+    return;
+  }
+  const input = document.getElementById('cpf-input');
+  input.value = '';
+  document.getElementById('cpf-consent').checked = false;
+  document.getElementById('cpf-error').textContent = '';
+  document.getElementById('cpf-modal-trials').textContent = String(currentTrialStatus().limit);
+  updateCpfSubmit();
+  document.getElementById('cpf-modal').classList.remove('hidden');
+  setTimeout(() => input.focus(), 30);
+}
+
+function closeCpfModal() {
+  document.getElementById('cpf-modal').classList.add('hidden');
+}
+
+function updateCpfSubmit() {
+  const value = document.getElementById('cpf-input').value;
+  const consent = document.getElementById('cpf-consent').checked;
+  const complete = cleanCpf(value).length === 11;
+  const valid = complete && isValidCpf(value);
+  document.getElementById('cpf-error').textContent = complete && !valid ? 'CPF inválido. Confira os números.' : '';
+  document.getElementById('cpf-submit').disabled = !(valid && consent);
+}
+
+async function submitCpf() {
+  const input = document.getElementById('cpf-input');
+  const errorEl = document.getElementById('cpf-error');
+  const btn = document.getElementById('cpf-submit');
+  if (!isValidCpf(input.value)) { errorEl.textContent = 'CPF inválido. Confira os números.'; return; }
+  btn.disabled = true;
+  btn.textContent = 'Verificando…';
+  try {
+    const digits = cleanCpf(input.value);
+    const hash = await cpfHash(digits);
+    const token = await freshIdToken();
+    const result = await registerCpf(authState.uid, { hash, last2: digits.slice(-2) }, token);
+    if (!result.ok) {
+      errorEl.textContent = result.message;
+      if (result.reason === 'already-verified') await reloadTrialProfile().catch(() => {});
+      return;
+    }
+    await reloadTrialProfile().catch(() => {
+      authState.cpfVerified = true;
+      authState.cpfLast2 = digits.slice(-2);
+    });
+    closeCpfModal();
+    showAuthState('user');
+    appraisalPanel.refreshIfOpen();
+    showToast(`CPF verificado. Você tem ${currentTrialStatus().remaining} laudos completos grátis.`, 'success');
+  } catch (err) {
+    console.error('[Radar] verificação de CPF', err);
+    errorEl.textContent = err?.message || 'Não foi possível verificar agora. Tente de novo.';
+  } finally {
+    btn.textContent = 'Verificar CPF';
+    updateCpfSubmit();
+  }
+}
+
+function bindCpfEvents() {
+  document.getElementById('btn-verify-cpf')?.addEventListener('click', openCpfModal);
+  document.getElementById('cpf-cancel')?.addEventListener('click', closeCpfModal);
+  document.getElementById('cpf-submit')?.addEventListener('click', submitCpf);
+  document.getElementById('cpf-consent')?.addEventListener('change', updateCpfSubmit);
+  const input = document.getElementById('cpf-input');
+  input?.addEventListener('input', () => {
+    input.value = formatCpfInput(input.value);
+    updateCpfSubmit();
+  });
+  input?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !document.getElementById('cpf-submit').disabled) submitCpf();
   });
 }
 
@@ -612,6 +878,7 @@ function showAuthState(s) {
     document.getElementById('btn-upgrade').classList.toggle('hidden', isPremium);
     document.getElementById('toggle-settings')?.classList.toggle('hidden', !isPremium);
     document.getElementById('toggle-admin')?.classList.toggle('hidden', authState.role !== 'admin');
+    renderTrialChip();
 
     // Mostra aviso se Firestore não sincronizou
     const syncWarning = document.getElementById('auth-sync-warning');
@@ -630,19 +897,50 @@ function showAuthState(s) {
     }
   } else {
     document.getElementById('auth-sync-warning')?.classList.add('hidden');
+    document.getElementById('auth-trial')?.classList.add('hidden');
   }
 }
 
+// "Assinar" sem login: guarda a intenção, faz o login e, depois do reload
+// que o handleSignIn faz, abre o checkout já vinculado à conta.
+const PENDING_UPGRADE_KEY = 'radar_pending_upgrade';
+const PENDING_UPGRADE_TTL = 10 * 60 * 1000;
+
 async function openUpgradePage() {
-  // Sem login não dá pra vincular o pagamento a ninguém — manda pro link do plano.
+  // Sem login não há como vincular o pagamento a ninguém: exige o login antes.
   if (!authState.idToken) {
-    window.open(MERCADO_PAGO_URL, '_blank');
+    showToast('Entre com sua conta Google para assinar: o Premium fica vinculado a ela, sem depender do e-mail do Mercado Pago.', 'info');
+    try { await chrome.storage.local.set({ [PENDING_UPGRADE_KEY]: Date.now() }); } catch { /* ignora */ }
+    await handleSignIn();
+    // Se chegou aqui, o login falhou ou foi cancelado (sucesso recarrega a página).
+    try { await chrome.storage.local.remove(PENDING_UPGRADE_KEY); } catch { /* ignora */ }
+    return;
+  }
+  if (authState.plan === 'premium') {
+    showToast('Sua conta já é Premium.', 'success');
     return;
   }
   // Checkout com external_reference = uid: o webhook sabe exatamente
   // quem pagou, sem depender de o e-mail do MP bater com o do Google.
   const url = await createSubscriptionCheckout(authState.idToken);
   window.open(url || MERCADO_PAGO_URL, '_blank');
+}
+
+/** Retoma o "Assinar" que pediu login. Sem gesto do usuário, então abre por chrome.tabs. */
+async function resumePendingUpgrade() {
+  let at = 0;
+  try {
+    at = (await chrome.storage.local.get(PENDING_UPGRADE_KEY))[PENDING_UPGRADE_KEY] || 0;
+    if (at) await chrome.storage.local.remove(PENDING_UPGRADE_KEY);
+  } catch { return; }
+  if (!at || Date.now() - at > PENDING_UPGRADE_TTL || !authState.idToken) return;
+  if (authState.plan === 'premium') {
+    showToast('Sua conta já é Premium.', 'success');
+    return;
+  }
+  showToast('Abrindo o pagamento vinculado à sua conta…', 'info');
+  const url = await createSubscriptionCheckout(authState.idToken);
+  chrome.tabs.create({ url: url || MERCADO_PAGO_URL });
 }
 
 /** Mostra modal de upgrade com mensagem customizada */
@@ -673,10 +971,11 @@ function updatePlanLimitBar() {
 // ══════════════════════════════════════════════════════════════
 
 async function loadItems() {
-  const result = await chrome.storage.local.get([STORAGE_KEY, GROUP_STORAGE_KEY]);
+  const result = await chrome.storage.local.get([STORAGE_KEY, GROUP_STORAGE_KEY, PHOTO_STORAGE_KEY]);
   const items = Array.isArray(result[STORAGE_KEY]) ? result[STORAGE_KEY] : [];
   const storedCatalog = Array.isArray(result[GROUP_STORAGE_KEY]) ? result[GROUP_STORAGE_KEY] : [];
   state.items = items.map(normalizeItem);
+  state.photos = normalizePhotoMap(result[PHOTO_STORAGE_KEY], new Set(state.items.map((item) => item.id)));
   state.groupCatalog = mergeGroupCatalog(storedCatalog, state.items.map((item) => item.groupKey));
 }
 
@@ -685,10 +984,34 @@ function normalizeItem(item) {
 }
 
 async function persistItems() {
-  await chrome.storage.local.set({
+  const payload = {
     [STORAGE_KEY]: state.items,
     [GROUP_STORAGE_KEY]: state.groupCatalog
-  });
+  };
+  // Imóvel excluído leva as fotos junto (só regrava as fotos quando há o que limpar)
+  const ids = new Set(state.items.map((item) => item.id));
+  if (Object.keys(state.photos).some((id) => !ids.has(id))) {
+    state.photos = normalizePhotoMap(state.photos, ids);
+    payload[PHOTO_STORAGE_KEY] = state.photos;
+  }
+  await chrome.storage.local.set(payload);
+}
+
+/** Salva as fotos de um imóvel. Não corta fotos já existentes acima do limite (ex.: Premium que expirou). */
+async function savePhotos(id, list) {
+  const clean = normalizePhotoList(list);
+  const next = { ...state.photos };
+  if (clean.length) next[id] = clean;
+  else delete next[id];
+  try {
+    await chrome.storage.local.set({ [PHOTO_STORAGE_KEY]: next });
+    state.photos = next;
+    return true;
+  } catch (error) {
+    console.error(error);
+    showToast('Não foi possível salvar as fotos: espaço local insuficiente.', 'error');
+    return false;
+  }
 }
 
 function fillToday() {
@@ -757,7 +1080,10 @@ function resetForm() {
   els.fields.status.value = 'active';
   els.fields.groupSelect.value = '';
   els.fields.groupKey.value = '';
-  els.formTitle.textContent = 'Novo imóvel';
+  els.formTitle.textContent = 'Novo imóvel anunciado';
+  fillSaleFields(null);
+  syncSaleFields();
+  formGallery?.set([]);
   els.saveBtn.textContent = 'Salvar';
   els.cancelEdit.classList.add('hidden');
   els.formPanel.classList.remove('is-editing');
@@ -772,8 +1098,24 @@ function resetPagination() {
 async function saveFromForm() {
   const formData = readForm();
 
-  if (!formData.title || !formData.url || Number.isNaN(formData.price) || formData.price <= 0) {
-    showToast('Preencha título, link e preço corretamente.', 'error');
+  const soldForm = formData.status === 'sold';
+  if (!formData.title) {
+    showToast('Informe a identificação (título) do imóvel.', 'error');
+    return;
+  }
+  if (soldForm) {
+    // Vendido não exige link nem preço anunciado; exige os dados essenciais da venda
+    const sale = formData.sale;
+    if (!(sale.price > 0) || !sale.date || !sale.source) {
+      showToast('Informe valor efetivo, data da negociação e fonte da venda.', 'error');
+      return;
+    }
+    if (sale.date > todayISO()) {
+      showToast('A data da negociação não pode estar no futuro.', 'error');
+      return;
+    }
+  } else if (!formData.url || Number.isNaN(formData.price) || formData.price <= 0) {
+    showToast('Preencha link e preço anunciado corretamente.', 'error');
     return;
   }
 
@@ -793,7 +1135,7 @@ async function saveFromForm() {
     return;
   }
 
-  const duplicate = state.items.find((item) => item.id !== formData.id && sameComparableUrl(item.url, formData.url));
+  const duplicate = formData.url && state.items.find((item) => item.id !== formData.id && sameComparableUrl(item.url, formData.url));
   if (duplicate) {
     showToast('Já existe um imóvel salvo com esse link. Edite o registro existente.', 'error');
     return;
@@ -830,7 +1172,7 @@ async function saveFromForm() {
       });
     }
 
-    state.items[existingIndex] = normalizeItem({
+    let next = {
       ...current,
       ...formData,
       price: formData.price,
@@ -838,26 +1180,41 @@ async function saveFromForm() {
       priceInitial: current.priceInitial,
       updatedAt: now,
       history
-    });
+    };
+    if (soldForm) {
+      next = registerSale({ ...next, sale: current.sale }, formData.sale);
+      next.history = [...next.history];
+    } else if (isSold(current)) {
+      next = { ...undoSale(next), status: formData.status };
+    } else {
+      delete next.sale;
+    }
+    state.items[existingIndex] = normalizeItem(next);
   } else {
-    state.items.unshift(normalizeItem({
+    const base = {
       ...formData,
       id: crypto.randomUUID(),
       price: formData.price,
-      priceInitial: formData.price,
+      priceInitial: soldForm ? (formData.sale.originalAskingPrice || formData.price) : formData.price,
       priceCurrent: formData.price,
       createdAt: now,
       updatedAt: now,
       history: [{
         type: 'created',
-        label: `Registro criado com preço ${formatCurrency(formData.price)}`,
+        label: soldForm
+          ? 'Registro de venda criado manualmente'
+          : `Registro criado com preço ${formatCurrency(formData.price)}`,
         at: now
       }]
-    }));
+    };
+    delete base.sale;
+    state.items.unshift(normalizeItem(soldForm ? registerSale(base, formData.sale) : base));
   }
 
   ensureGroupCatalogValue(formData.groupKey);
   await persistItems();
+  const savedId = existingIndex >= 0 ? formData.id : state.items[0].id;
+  if (formGallery) await savePhotos(savedId, formGallery.get());
   await chrome.storage.local.remove([PENDING_CAPTURE_KEY, CAPTURE_DRAFT_KEY]);
   populateGroupOptions();
   closeAndResetForm();
@@ -888,7 +1245,9 @@ function readForm() {
     tagline: els.fields.tagline.value.trim(),
     notes: els.fields.notes.value.trim(),
     area: Number(els.fields.area?.value || 0),
+    areaType: els.fields.areaType?.value || '',
     condoName: els.fields.condoName?.value.trim() || '',
+    sale: els.fields.status.value === 'sold' ? readSaleFields(price) : undefined,
     isManual: state.editingId
       ? (state.items.find((item) => item.id === state.editingId)?.isManual ?? true)
       : true
@@ -914,13 +1273,14 @@ function render() {
   renderGroupInsights(allGroups);
   renderList(filtered, allGroups);
   selectionPanel.refreshIfOpen();
+  appraisalPanel.refreshIfOpen();
 }
 
 function renderStats(filtered, groups) {
   const comparablePrices = dedupeComparableValues(getComparableItems(state.items), state.dupIndex);
   els.statTotal.textContent = String(state.items.length);
-  els.statActive.textContent = String(state.items.filter((item) => item.status === 'active' || item.status === 'price_changed').length);
-  els.statGroups.textContent = String(groups.length);
+  els.statActive.textContent = String(state.items.filter((item) => commercialStatus(item) === 'offer').length);
+  els.statGroups.textContent = String(state.items.filter((item) => commercialStatus(item) === 'sold').length);
   els.statMedian.textContent = comparablePrices.length ? formatCurrency(percentile(comparablePrices, 0.5)) : '—';
 
   const baseText = `${filtered.length} resultado${filtered.length === 1 ? '' : 's'} · ${groups.length} conjunto${groups.length === 1 ? '' : 's'} comparáve${groups.length === 1 ? 'l' : 'is'}`;
@@ -928,6 +1288,8 @@ function renderStats(filtered, groups) {
   if (state.listFilterGroupKey !== null) filterParts.push(`conjunto: ${getCatalogLabelByKey(state.listFilterGroupKey) || state.listFilterGroupKey}`);
   if (state.searchQuery.trim()) filterParts.push(`busca: "${state.searchQuery.trim()}"`);
   if (state.statusFilter) filterParts.push(`status: ${statusLabel(state.statusFilter)}`);
+  if (state.commercialFilter !== 'all') filterParts.push(state.commercialFilter === 'sold' ? 'vendidos' : 'anunciados');
+  if (hasActiveSaleFilters(state.saleFilters)) filterParts.push('filtros de venda');
   if (hasActiveFilters(state.filters)) filterParts.push('filtros de captação');
   els.resultsSummary.textContent = filterParts.length ? `${baseText} · ${filterParts.join(' · ')}` : baseText;
 
@@ -935,8 +1297,10 @@ function renderStats(filtered, groups) {
   const sortEl = document.getElementById('list-sort');
   if (sortEl && sortEl.value !== state.sortOrder) sortEl.value = state.sortOrder;
 
+  syncCommercialUi();
+
   // Sync status filter chips
-  document.querySelectorAll('.status-filter-chip').forEach((chip) => {
+  document.querySelectorAll('#status-filter-bar .status-filter-chip').forEach((chip) => {
     const chipStatus = chip.dataset.status || null;
     chip.classList.toggle('is-active', chipStatus === state.statusFilter);
   });
@@ -959,6 +1323,14 @@ function renderStats(filtered, groups) {
 
 function getFilteredItems() {
   let items = [...state.items];
+
+  // Natureza comercial: Todos | Anunciados | Vendidos
+  if (state.commercialFilter !== 'all') {
+    items = items.filter((item) => commercialStatus(item) === state.commercialFilter);
+  }
+  if (hasActiveSaleFilters(state.saleFilters)) {
+    items = items.filter((item) => matchesSaleFilters(item, state.saleFilters));
+  }
 
   // Status filter
   if (state.statusFilter) {
@@ -987,6 +1359,7 @@ function getFilteredItems() {
       if (qDigits.length >= 2) {
         const priceDigits = String(Math.round(item.priceCurrent || item.price || 0));
         if (priceDigits.includes(qDigits)) return true;
+        if (item.sale?.price && String(Math.round(item.sale.price)).includes(qDigits)) return true;
       }
       return false;
     });
@@ -995,7 +1368,10 @@ function getFilteredItems() {
   // Sort
   switch (state.sortOrder) {
     case 'price-asc':
-      items.sort((a, b) => (Number(a.priceCurrent) || 0) - (Number(b.priceCurrent) || 0));
+      items.sort((a, b) => effectivePrice(a) - effectivePrice(b));
+      break;
+    case 'sale-desc':
+      items.sort((a, b) => (isSold(b) - isSold(a)) || compareSalesByDate(a, b));
       break;
     case 'date-desc':
       items.sort((a, b) => (b.recordDate || '').localeCompare(a.recordDate || ''));
@@ -1008,13 +1384,13 @@ function getFilteredItems() {
       break;
     case 'sqm-asc':
       items.sort((a, b) => {
-        const aSqm = a.area > 0 ? (Number(a.priceCurrent) / a.area) : Infinity;
-        const bSqm = b.area > 0 ? (Number(b.priceCurrent) / b.area) : Infinity;
+        const aSqm = a.area > 0 && effectivePrice(a) > 0 ? (effectivePrice(a) / a.area) : Infinity;
+        const bSqm = b.area > 0 && effectivePrice(b) > 0 ? (effectivePrice(b) / b.area) : Infinity;
         return aSqm - bSqm;
       });
       break;
     default: // price-desc
-      items.sort((a, b) => (Number(b.priceCurrent) || 0) - (Number(a.priceCurrent) || 0));
+      items.sort((a, b) => effectivePrice(b) - effectivePrice(a));
   }
 
   return items;
@@ -1022,6 +1398,13 @@ function getFilteredItems() {
 
 function buildGroupMetrics(items) {
   const bucket = new Map();
+  const soldByGroup = new Map();
+  for (const item of items) {
+    const key = normalizeGroupKey(item.groupKey);
+    if (!key || !isSold(item)) continue;
+    if (!soldByGroup.has(key)) soldByGroup.set(key, []);
+    soldByGroup.get(key).push(item);
+  }
 
   for (const item of items) {
     const key = normalizeGroupKey(item.groupKey);
@@ -1048,7 +1431,8 @@ function buildGroupMetrics(items) {
         p25: percentile(values, 0.25),
         p75: percentile(values, 0.75),
         min: values.length ? Math.min(...values) : 0,
-        max: values.length ? Math.max(...values) : 0
+        max: values.length ? Math.max(...values) : 0,
+        market: buildMarketComparison([...groupedItems, ...(soldByGroup.get(key) || [])])
       };
     })
     .sort((a, b) => b.count - a.count || a.median - b.median);
@@ -1103,6 +1487,7 @@ function renderGroupInsights(groups) {
     node.querySelector('.group-min').textContent = formatCurrency(group.min);
     node.querySelector('.group-max').textContent = formatCurrency(group.max);
     node.querySelector('.group-spread').textContent = formatCurrency(group.max - group.min);
+    renderGroupSoldLine(node.querySelector('.group-card__sold'), group.market);
     node.classList.toggle('is-selected', group.key === state.listFilterGroupKey);
 
     // Clique no card filtra a lista
@@ -1201,6 +1586,7 @@ function renderList(items, groups) {
   const listSearchBar = document.getElementById('list-search-bar');
   if (listSearchBar) listSearchBar.classList.toggle('hidden', !hasData);
   document.getElementById('status-filter-bar')?.classList.toggle('hidden', !hasData);
+  document.getElementById('commercial-bar')?.classList.toggle('hidden', !hasData);
   els.paginationBottom.classList.toggle('hidden', !hasData || !hasFiltered);
 
   if (!hasData) {
@@ -1225,6 +1611,9 @@ function renderList(items, groups) {
     const node = els.propertyTemplate.content.firstElementChild.cloneNode(true);
     node.dataset.id = item.id;
     node.dataset.status = item.status;
+    const nature = commercialStatus(item);
+    node.dataset.nature = nature;
+    if (nature === 'sold' && item.sale?.verification === 'pending') node.dataset.pending = 'true';
     node.classList.toggle('is-editing', state.editingId === item.id);
 
     // Bulk checkbox
@@ -1264,11 +1653,20 @@ function renderList(items, groups) {
     const statusBadge = node.querySelector('.status-badge');
     statusBadge.textContent = statusLabel(item.status);
     statusBadge.dataset.status = item.status;
+    const verBadge = node.querySelector('.verification-badge');
+    if (verBadge && nature === 'sold') {
+      const ver = item.sale?.price > 0 ? (item.sale?.verification || 'pending') : 'unconfirmed';
+      verBadge.textContent = ver === 'unconfirmed' ? 'Valor não confirmado' : VERIFICATION_LABELS[ver];
+      verBadge.dataset.ver = ver;
+      verBadge.classList.remove('hidden');
+    }
 
     node.querySelector('.property-title').textContent = item.title;
     const thumb = node.querySelector('.property-thumb');
-    if (thumb && item.imageUrl) {
-      thumb.src = item.imageUrl;
+    const uploaded = state.photos[item.id] || [];
+    const coverUrl = uploaded[0] || item.imageUrl;
+    if (thumb && coverUrl) {
+      thumb.src = coverUrl;
       thumb.classList.remove('hidden');
       thumb.addEventListener('error', () => thumb.classList.add('hidden'), { once: true });
     }
@@ -1277,25 +1675,44 @@ function renderList(items, groups) {
     const priceInitial = Number(item.priceInitial);
     const priceCurrent = Number(item.priceCurrent ?? item.price);
 
-    node.querySelector('.property-price').textContent = formatCurrency(priceCurrent);
+    const shownPrice = effectivePrice(item);
+    const priceEl = node.querySelector('.property-price');
+    priceEl.textContent = nature === 'sold' && !(item.sale?.price > 0) ? 'Valor não confirmado' : formatCurrency(shownPrice);
 
-    // Previous price (strikethrough) — shows priceInitial when it differs from current
+    // Previous price (strikethrough) — anúncio: preço inicial; venda: último anunciado
     const pricePrevEl = node.querySelector('.property-price-prev');
-    if (pricePrevEl && priceInitial && priceInitial !== priceCurrent) {
-      pricePrevEl.textContent = formatCurrency(priceInitial);
+    const prevPrice = nature === 'sold' ? Number(item.sale?.lastAskingPrice || priceCurrent) : priceInitial;
+    if (pricePrevEl && prevPrice && prevPrice !== shownPrice) {
+      pricePrevEl.textContent = formatCurrency(prevPrice);
+      pricePrevEl.title = nature === 'sold' ? 'Último preço anunciado' : 'Preço inicial';
       pricePrevEl.classList.remove('hidden');
     }
 
     // Price per m²
     const priceSqmEl = node.querySelector('.property-price-sqm');
-    if (priceSqmEl && item.area > 0 && priceCurrent > 0) {
-      priceSqmEl.textContent = `${formatCurrency(priceCurrent / item.area)}/m²`;
+    if (priceSqmEl && item.area > 0 && shownPrice > 0) {
+      priceSqmEl.textContent = `${formatCurrency(shownPrice / item.area)}/m²`;
       priceSqmEl.classList.remove('hidden');
+    }
+
+    const saleLine = node.querySelector('.property-sale-line');
+    if (saleLine && nature === 'sold') {
+      const age = saleAgeDays(item);
+      saleLine.textContent = item.sale?.date ? `Vendido em ${formatDate(item.sale.date)}` : 'Venda sem data';
+      saleLine.classList.toggle('is-stale', age !== null && age > 180);
+      if (age !== null && age > 180) saleLine.title = 'Venda com mais de 180 dias: verifique a contemporaneidade';
+      saleLine.classList.remove('hidden');
     }
 
     // Price variation indicator
     const priceDeltaEl = node.querySelector('.price-delta');
-    if (priceInitial && priceInitial !== priceCurrent) {
+    const pair = nature === 'sold' ? pairedOfferFactor(item) : null;
+    if (pair) {
+      const down = pair.discountPct >= 0;
+      priceDeltaEl.textContent = `${down ? '▼' : '▲'} ${Math.abs(pair.discountPct).toFixed(1).replace('.', ',')}% vs anunciado`;
+      priceDeltaEl.className = `price-delta ${down ? 'price-delta--down' : 'price-delta--up'}`;
+      priceDeltaEl.title = `Fator oferta ${pair.factor.toFixed(4).replace('.', ',')} (vendido ÷ último anunciado)`;
+    } else if (nature !== 'sold' && priceInitial && priceInitial !== priceCurrent) {
       const diffPct = ((priceCurrent - priceInitial) / priceInitial) * 100;
       const isDown = diffPct < 0;
       priceDeltaEl.textContent = `${isDown ? '▼' : '▲'} ${Math.abs(diffPct).toFixed(1).replace('.', ',')}% do inicial`;
@@ -1317,7 +1734,23 @@ function renderList(items, groups) {
     node.querySelector('.property-notes').textContent = item.notes || 'Sem observações adicionais.';
 
     const openLink = node.querySelector('.open-link');
-    openLink.href = item.url;
+    if (item.url) openLink.href = item.url;
+    else openLink.classList.add('hidden');
+
+    const registerBtn = node.querySelector('.register-sale-btn');
+    if (registerBtn) {
+      registerBtn.title = nature === 'sold' ? 'Editar dados da venda' : 'Registrar venda';
+      registerBtn.classList.toggle('is-sold', nature === 'sold');
+      registerBtn.addEventListener('click', () => openSaleDialog(item.id));
+    }
+    renderSaleBox(node, item);
+    renderCardPhotos(node.querySelector('.card-photos'), uploaded);
+    const saleEdit = node.querySelector('.sale-edit-btn');
+    const saleUndo = node.querySelector('.sale-undo-btn');
+    saleEdit?.classList.toggle('hidden', nature !== 'sold');
+    saleUndo?.classList.toggle('hidden', nature !== 'sold');
+    saleEdit?.addEventListener('click', () => openSaleDialog(item.id));
+    saleUndo?.addEventListener('click', () => undoSaleFor(item.id));
 
     node.querySelector('.quick-edit-btn').addEventListener('click', () => editItem(item.id));
 
@@ -1356,7 +1789,8 @@ function renderList(items, groups) {
 
 function renderComparableBox(node, item, group) {
   const box = node.querySelector('.comparable-box');
-  if (!group || group.count < 1) {
+  // Venda efetivada não é comparada com a faixa de PREÇOS PEDIDOS do conjunto
+  if (!group || group.count < 1 || commercialStatus(item) !== 'offer') {
     box.classList.add('hidden');
     return;
   }
@@ -1464,7 +1898,11 @@ function editItem(id) {
   els.fields.notes.value = item.notes || '';
   if (els.fields.area) els.fields.area.value = item.area || '';
   if (els.fields.condoName) els.fields.condoName.value = item.condoName || '';
-  els.formTitle.textContent = 'Editar imóvel existente';
+  if (els.fields.areaType) els.fields.areaType.value = item.areaType || '';
+  fillSaleFields(isSold(item) ? item.sale : null, item);
+  syncSaleFields();
+  formGallery?.set(state.photos[item.id] || []);
+  els.formTitle.textContent = isSold(item) ? 'Editar imóvel vendido' : 'Editar imóvel existente';
   els.saveBtn.textContent = 'Salvar alterações';
   els.cancelEdit.classList.remove('hidden');
   els.formPanel.classList.add('is-editing');
@@ -1490,6 +1928,7 @@ async function duplicateItem(id) {
 
   state.items.unshift(clone);
   await persistItems();
+  if (state.photos[item.id]) await savePhotos(clone.id, state.photos[item.id]);
   resetPagination();
   render();
 }
@@ -1549,6 +1988,16 @@ async function quickUpdateStatus(id, status) {
   const item = state.items[index];
   if (item.status === status) return;
 
+  // Vendido exige os dados da venda: abre o diálogo em vez de só trocar o status
+  if (status === 'sold') {
+    openSaleDialog(id);
+    return;
+  }
+  if (isSold(item)) {
+    await undoSaleFor(id, status);
+    return;
+  }
+
   const updated = {
     ...item,
     status,
@@ -1570,28 +2019,7 @@ async function quickUpdateStatus(id, status) {
 // ══════════════════════════════════════════════════════════════
 
 function itemsToCsvBlob(items) {
-  const header = ['id', 'titulo', 'portal', 'url', 'preco', 'preco_inicial', 'area_m2', 'preco_por_m2', 'status', 'conjunto', 'tipologia', 'localizacao', 'data_registro', 'dias_monitorando', 'observacoes'];
-  const rows = items.map((item) => {
-    const sqm = item.area > 0 && item.priceCurrent > 0 ? Math.round(item.priceCurrent / item.area) : '';
-    return [
-      item.id,
-      item.title,
-      portalLabel(item.portal),
-      item.url,
-      item.priceCurrent || item.price || 0,
-      item.priceInitial || '',
-      item.area || '',
-      sqm,
-      statusLabel(item.status),
-      item.groupKey || '',
-      item.typology || '',
-      item.location || '',
-      item.recordDate || '',
-      daysSince(item.recordDate) ?? '',
-      (item.notes || '').replace(/\n/g, ' ')
-    ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',');
-  });
-  const csv = [header.join(','), ...rows].join('\r\n');
+  const csv = buildCsv(items, { portalLabel, statusLabel });
   return new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
 }
 
@@ -1633,6 +2061,9 @@ async function bulkChangeStatus(newStatus) {
   const now = new Date().toISOString();
   state.items = state.items.map((item) => {
     if (!state.bulkSelection.has(item.id) || item.status === newStatus) return item;
+    // Em massa não há valor: a venda entra pendente e sem valor confirmado
+    if (newStatus === 'sold') return normalizeItem(registerSale(item, { verification: 'pending' }));
+    if (isSold(item)) return normalizeItem({ ...undoSale(item), status: newStatus });
     const history = [{
       type: 'status_update',
       label: `Status alterado em massa de ${statusLabel(item.status)} para ${statusLabel(newStatus)}`,
@@ -1644,6 +2075,7 @@ async function bulkChangeStatus(newStatus) {
   state.bulkMode = false;
   await persistItems();
   render();
+  if (newStatus === 'sold') showToast('Marcados como vendidos sem valor (pendentes). Abra cada card e registre o valor da venda.', 'info');
 }
 
 function bulkExportCsv() {
@@ -1786,9 +2218,10 @@ function exportJson() {
   const payload = {
     exportedAt: new Date().toISOString(),
     extension: 'Radar de Imóveis',
-    version: 4,
+    version: 5,
     groupCatalog: state.groupCatalog,
-    items: state.items
+    items: state.items,
+    photos: state.photos
   };
 
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -1827,8 +2260,11 @@ function mergeHistories(a = [], b = []) {
 function mergeImportedItem(existing, incoming) {
   const incomingNewer = String(incoming.updatedAt || '') > String(existing.updatedAt || '');
   const base = incomingNewer ? incoming : existing;
+  // Uma venda registrada nunca é perdida por um backup mais antigo/sem venda
+  const saleKeeper = isSaleLocked(base) ? base : isSaleLocked(existing) ? existing : isSaleLocked(incoming) ? incoming : null;
   return normalizeItem({
     ...base,
+    ...(saleKeeper ? { status: saleKeeper.status, sale: saleKeeper.sale } : {}),
     id: existing.id,
     recordDate: earliestISO(existing.recordDate, incoming.recordDate),
     createdAt: earliestISO(existing.createdAt, incoming.createdAt),
@@ -1862,6 +2298,7 @@ async function importJson(event) {
 
     // Mescla por URL (e por id como fallback para itens sem link).
     const merged = [...state.items];
+    const photoIdMap = new Map(); // id do backup → id na base
     let added = 0;
     let updated = 0;
     for (const incoming of importedItems) {
@@ -1873,6 +2310,7 @@ async function importJson(event) {
         idx = merged.findIndex((item) => item.id === incoming.id);
       }
       if (idx >= 0) {
+        if (incoming.id) photoIdMap.set(incoming.id, merged[idx].id);
         merged[idx] = mergeImportedItem(merged[idx], incoming);
         updated++;
       } else {
@@ -1893,6 +2331,10 @@ async function importJson(event) {
     document.getElementById('list-search-clear')?.classList.add('hidden');
     populateGroupOptions();
     closeAndResetForm();
+    if (parsed.photos && typeof parsed.photos === 'object') {
+      state.photos = mergePhotoMaps(state.photos, parsed.photos, photoIdMap);
+      await chrome.storage.local.set({ [PHOTO_STORAGE_KEY]: state.photos });
+    }
     await persistItems();
     resetPagination();
     render();
@@ -1989,6 +2431,10 @@ function openDraftInForm(rawDraft) {
   els.fields.notes.value = merged.notes || '';
   if (els.fields.area) els.fields.area.value = merged.area || '';
   if (els.fields.condoName) els.fields.condoName.value = merged.condoName || '';
+  if (els.fields.areaType) els.fields.areaType.value = merged.areaType || '';
+  fillSaleFields(isSold(merged) ? merged.sale : null, merged);
+  syncSaleFields();
+  formGallery?.set(existing ? state.photos[existing.id] || [] : []);
   els.formTitle.textContent = existing ? 'Revisar imóvel capturado' : 'Novo imóvel capturado';
   els.saveBtn.textContent = existing ? 'Salvar alterações' : 'Salvar';
   els.cancelEdit.classList.toggle('hidden', !existing);
@@ -2597,6 +3043,7 @@ function daysSince(dateISO) {
 function closeAllPanels() {
   els.exportPanel?.classList.add('hidden');
   document.getElementById('selection-panel')?.classList.add('hidden');
+  document.getElementById('appraisal-panel')?.classList.add('hidden');
   els.tutorialPanel?.classList.add('hidden');
   document.getElementById('settings-panel')?.classList.add('hidden');
   document.getElementById('admin-panel')?.classList.add('hidden');
@@ -2779,6 +3226,7 @@ function renderAdminPage() {
     card.className = 'admin-user-card';
 
     const isPremium = user.plan === 'premium';
+    const status = describePlan(user);
     const createdDate = user.createdAt ? new Date(user.createdAt).toLocaleDateString('pt-BR') : '—';
     const lastDate = user.lastSeenAt ? new Date(user.lastSeenAt).toLocaleDateString('pt-BR') : '—';
 
@@ -2790,35 +3238,60 @@ function renderAdminPage() {
         </div>
         <div class="admin-user-card__email">${esc(user.email)}</div>
         <div class="admin-user-card__date">Criado: ${createdDate} · Último acesso: ${lastDate}</div>
+        <div class="admin-user-card__date">${user.cpfLast2
+          ? `CPF ${esc(maskedCpf(user.cpfLast2))} · laudos grátis ${user.trialUsed}/${user.trialLimit ?? PLAN_LIMITS.free.trialReports}`
+          : 'CPF não verificado'}</div>
+        <div class="admin-plan-status admin-plan-status--${status.tone}">
+          <b>${isPremium ? 'PREMIUM' : 'FREE'}</b> · ${esc(status.text)}
+        </div>
       </div>
       <div class="admin-plan-toggle">
-        <button class="admin-plan-btn ${isPremium ? 'admin-plan-btn--premium' : 'admin-plan-btn--free'}"
-                data-uid="${esc(user.uid)}"
-                data-plan="${isPremium ? 'free' : 'premium'}"
-                title="${isPremium ? 'Mudar para Free' : 'Mudar para Premium'}">
-          ${isPremium ? 'PREMIUM' : 'FREE'}
-        </button>
+        ${user.cpfLast2 && !isPremium ? `<button class="admin-plan-btn admin-plan-btn--free admin-trial-btn" data-uid="${esc(user.uid)}" title="Dar mais 1 laudo gratuito (cortesia)">+1 laudo</button>` : ''}
+        <div class="admin-mode" role="group" aria-label="Controle do plano">
+          ${[['auto', 'Auto', 'Segue o Mercado Pago: pagou entra, parou sai'],
+              ['premium', 'Premium', 'Fixar Premium (ignora o pagamento)'],
+              ['free', 'Free', 'Fixar Free (ignora o pagamento)']].map(([mode, label, title]) => `
+            <button class="admin-mode__btn${status.mode === mode ? ' is-active' : ''}" data-uid="${esc(user.uid)}"
+                    data-mode="${mode}" title="${title}" aria-pressed="${status.mode === mode}">${label}</button>`).join('')}
+        </div>
       </div>
     `;
 
-    card.querySelector('.admin-plan-btn').addEventListener('click', async (e) => {
+    card.querySelector('.admin-trial-btn')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
-      const targetUid = btn.dataset.uid;
-      const newPlan = btn.dataset.plan;
+      const u = adminState.allUsers.find((x) => x.uid === btn.dataset.uid);
+      if (!u) return;
+      const next = (u.trialLimit ?? PLAN_LIMITS.free.trialReports) + 1;
       btn.disabled = true;
-      btn.textContent = '…';
       try {
-        await adminUpdateUserPlan(targetUid, newPlan, authState.idToken);
-        // Atualiza localmente sem recarregar
-        const u = adminState.allUsers.find((x) => x.uid === targetUid);
-        if (u) u.plan = newPlan;
+        await adminSetTrialLimit(u.uid, next, await freshIdToken());
+        u.trialLimit = next;
         filterAndRenderAdmin(document.getElementById('admin-search').value.trim().toLowerCase());
+        showToast(`${u.displayName || u.email}: agora ${next} laudos grátis.`, 'success');
       } catch (err) {
         btn.disabled = false;
-        btn.textContent = newPlan === 'premium' ? 'FREE' : 'PREMIUM';
         showToast(`Erro: ${err.message}`, 'error');
       }
     });
+
+    card.querySelectorAll('.admin-mode__btn').forEach((modeBtn) => modeBtn.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const u = adminState.allUsers.find((x) => x.uid === btn.dataset.uid);
+      const mode = btn.dataset.mode;
+      if (!u || btn.classList.contains('is-active')) return;
+      if (mode === 'free' && !confirm(`Fixar ${u.email} como FREE? Ele perde o Premium mesmo pagando.`)) return;
+      card.querySelectorAll('.admin-mode__btn').forEach((b) => { b.disabled = true; });
+      try {
+        const r = await adminSetPlanMode(u.uid, mode, await freshIdToken());
+        Object.assign(u, r);
+        filterAndRenderAdmin(document.getElementById('admin-search').value.trim().toLowerCase());
+        const label = mode === 'auto' ? `automático (agora ${r.plan === 'premium' ? 'Premium' : 'Free'})` : mode.toUpperCase();
+        showToast(`${u.displayName || u.email}: ${label}.`, 'success');
+      } catch (err) {
+        card.querySelectorAll('.admin-mode__btn').forEach((b) => { b.disabled = false; });
+        showToast(`Erro: ${err.message}`, 'error');
+      }
+    }));
 
     listEl.appendChild(card);
   }
@@ -2889,5 +3362,406 @@ function syncFiltersUi() {
     summary.textContent = active
       ? `${count} imóve${count === 1 ? 'l encontrado' : 'is encontrados'}`
       : 'Imóveis sem o dado (ex.: sem m²) saem da lista quando o filtro está ativo.';
+  }
+}
+
+// ══════════════════════════════════════════════════════════════
+//  IMÓVEIS VENDIDOS — cadastro, registro de venda e filtros
+// ══════════════════════════════════════════════════════════════
+
+const COMMERCIAL_SHORT = { offer: 'Em oferta', sold: 'Venda efetivada', unavailable: 'Indisponível', excluded: 'Desconsiderado', unknown: 'Desconhecida' };
+
+function commercialLabel(item) {
+  return COMMERCIAL_SHORT[commercialStatus(item)] || 'Desconhecida';
+}
+
+function fillSelect(select, labels, { placeholder = '' } = {}) {
+  if (!select) return;
+  select.replaceChildren();
+  if (placeholder) select.add(new Option(placeholder, ''));
+  for (const [value, label] of Object.entries(labels)) {
+    if (value === '' && placeholder) continue;
+    select.add(new Option(label, value));
+  }
+}
+
+function populateSaleSelects() {
+  fillSelect(els.fields.saleSource, SALE_SOURCE_LABELS, { placeholder: 'Selecione a fonte' });
+  fillSelect(els.fields.saleVerification, VERIFICATION_LABELS);
+  fillSelect(els.fields.salePayment, PAYMENT_LABELS);
+  fillSelect(document.getElementById('sm-source'), SALE_SOURCE_LABELS, { placeholder: 'Selecione a fonte' });
+  fillSelect(document.getElementById('sm-verification'), VERIFICATION_LABELS);
+  fillSelect(document.getElementById('sm-payment'), PAYMENT_LABELS);
+  const fltVer = document.getElementById('sale-flt-verification');
+  const fltSrc = document.getElementById('sale-flt-source');
+  for (const [value, label] of Object.entries(VERIFICATION_LABELS)) fltVer?.add(new Option(label, value));
+  for (const [value, label] of Object.entries(SALE_SOURCE_LABELS)) fltSrc?.add(new Option(label, value));
+  if (els.fields.saleVerification) els.fields.saleVerification.value = 'identified';
+}
+
+/** Mostra a seção de venda e ajusta obrigatoriedade de link/preço conforme o status. */
+function syncSaleFields() {
+  const sold = els.fields.status.value === 'sold';
+  document.getElementById('sale-fields')?.classList.toggle('hidden', !sold);
+  const urlLabel = document.getElementById('url-label');
+  const priceLabel = document.getElementById('price-label');
+  if (urlLabel) urlLabel.textContent = sold ? 'Link do anúncio (opcional)' : 'Link do anúncio*';
+  if (priceLabel) priceLabel.textContent = sold ? 'Último preço anunciado (opcional)' : 'Preço anunciado*';
+  els.formPanel.classList.toggle('is-sold-form', sold);
+}
+
+function fillSaleFields(sale, item = null) {
+  const f = els.fields;
+  const s = sale || {};
+  if (!f.salePrice) return;
+  f.salePrice.value = s.price > 0 ? s.price : '';
+  f.saleDate.value = s.date || '';
+  f.saleSource.value = s.source || '';
+  f.saleVerification.value = s.verification || 'identified';
+  f.saleOriginalAsking.value = s.originalAskingPrice > 0 ? s.originalAskingPrice : (item?.priceInitial > 0 && sale ? item.priceInitial : '');
+  f.saleLastAsking.value = s.lastAskingPrice > 0 ? s.lastAskingPrice : '';
+  f.salePayment.value = s.paymentCondition || '';
+  f.saleGoods.value = s.separateGoods || '';
+  f.saleFurnished.checked = Boolean(s.furnished);
+  f.saleSwap.checked = Boolean(s.swap);
+  f.saleNotes.value = s.notes || '';
+}
+
+function readSaleFields(askingPrice) {
+  const f = els.fields;
+  return normalizeSale({
+    price: f.salePrice.value,
+    date: f.saleDate.value,
+    source: f.saleSource.value,
+    verification: f.saleVerification.value,
+    originalAskingPrice: f.saleOriginalAsking.value,
+    // Sem "último anunciado" informado, usa o preço anunciado do formulário (se houver)
+    lastAskingPrice: Number(f.saleLastAsking.value) || Number(askingPrice) || 0,
+    paymentCondition: f.salePayment.value,
+    separateGoods: f.saleGoods.value,
+    furnished: f.saleFurnished.checked,
+    swap: f.saleSwap.checked,
+    notes: f.saleNotes.value,
+  });
+}
+
+/** "+ Vendido": mesmo formulário do cadastro manual, já em modo venda efetivada. */
+function openSoldForm() {
+  if (!els.formPanel.classList.contains('hidden') && els.fields.status.value === 'sold' && !state.editingId) {
+    closeAndResetForm();
+    return;
+  }
+  resetForm();
+  els.fields.status.value = 'sold';
+  els.fields.portal.value = 'manual';
+  els.fields.saleVerification.value = 'documented';
+  els.fields.saleDate.value = todayISO();
+  els.formTitle.textContent = 'Adicionar imóvel vendido';
+  els.saveBtn.textContent = 'Salvar venda';
+  syncSaleFields();
+  toggleFormPanel(true);
+  if (!els.formPanel.classList.contains('hidden')) els.fields.title.placeholder = 'Ex.: Apto 302 · Ed. Chapada · venda da carteira';
+}
+
+// ── Filtro rápido Todos | Anunciados | Vendidos ───────────────
+
+function bindCommercialEvents() {
+  document.getElementById('commercial-filter')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-commercial]');
+    if (!btn) return;
+    state.commercialFilter = btn.dataset.commercial;
+    if (state.commercialFilter !== 'sold') state.saleFilters = { ...EMPTY_SALE_FILTERS };
+    if (state.commercialFilter === 'sold' && state.sortOrder.startsWith('price')) state.sortOrder = 'sale-desc';
+    resetPagination();
+    render();
+  });
+
+  document.getElementById('sale-period')?.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-days]');
+    if (!chip) return;
+    const custom = chip.dataset.days === 'custom';
+    state.saleFilters = {
+      ...state.saleFilters,
+      periodDays: custom ? 0 : Number(chip.dataset.days),
+      from: custom ? document.getElementById('sale-from').value : '',
+      to: custom ? document.getElementById('sale-to').value : '',
+      customOpen: custom,
+    };
+    resetPagination();
+    render();
+  });
+
+  const bindSaleInput = (id, key) => document.getElementById(id)?.addEventListener('change', (e) => {
+    state.saleFilters = { ...state.saleFilters, [key]: e.target.value };
+    resetPagination();
+    render();
+  });
+  bindSaleInput('sale-from', 'from');
+  bindSaleInput('sale-to', 'to');
+  bindSaleInput('sale-flt-verification', 'verification');
+  bindSaleInput('sale-flt-source', 'source');
+}
+
+function syncCommercialUi() {
+  const counts = { all: state.items.length, offer: 0, sold: 0 };
+  for (const item of state.items) {
+    const n = commercialStatus(item);
+    if (n === 'offer') counts.offer++;
+    if (n === 'sold') counts.sold++;
+  }
+  for (const key of ['all', 'offer', 'sold']) {
+    const el = document.getElementById(`cf-count-${key}`);
+    if (el) el.textContent = counts[key] ? String(counts[key]) : '';
+  }
+  document.querySelectorAll('#commercial-filter button').forEach((btn) => {
+    const active = btn.dataset.commercial === state.commercialFilter;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-checked', String(active));
+  });
+
+  const bar = document.getElementById('sale-filter-bar');
+  const showSale = state.commercialFilter === 'sold' && state.items.length > 0;
+  bar?.classList.toggle('hidden', !showSale);
+  if (!showSale) return;
+  const f = state.saleFilters;
+  const activeDays = f.customOpen ? 'custom' : String(f.periodDays || 0);
+  bar.querySelectorAll('[data-days]').forEach((chip) => chip.classList.toggle('is-active', chip.dataset.days === activeDays));
+  document.getElementById('sale-custom-from-wrap')?.classList.toggle('hidden', !f.customOpen);
+  document.getElementById('sale-custom-to-wrap')?.classList.toggle('hidden', !f.customOpen);
+  const ver = document.getElementById('sale-flt-verification');
+  const src = document.getElementById('sale-flt-source');
+  if (ver) ver.value = f.verification || '';
+  if (src) src.value = f.source || '';
+
+  // Resumo da base de vendas filtrada (valor efetivo, nunca preço pedido)
+  const sold = getFilteredItems().filter(isSold);
+  const market = buildMarketComparison(sold);
+  const pending = sold.filter((i) => i.sale?.verification === 'pending').length;
+  const summary = document.getElementById('sale-summary');
+  if (summary) {
+    summary.textContent = sold.length
+      ? [
+        `${sold.length} venda${sold.length === 1 ? '' : 's'}`,
+        market.soldSqm.count ? `mediana ${formatCurrency(market.soldSqm.median)}/m²` : '',
+        market.pairCount ? `desconto observado ${formatPercentPlain(market.pairDiscountPct)} (${market.pairCount} par${market.pairCount === 1 ? '' : 'es'})` : '',
+        market.unconfirmed ? `${market.unconfirmed} sem valor` : '',
+        pending ? `${pending} pendente${pending === 1 ? '' : 's'}` : '',
+      ].filter(Boolean).join(' · ')
+      : 'Nenhuma venda com esses filtros. Use "+ Vendido" ou o botão ✓$ nos cards para registrar vendas.';
+  }
+}
+
+function formatPercentPlain(value) {
+  return `${(Number(value) || 0).toFixed(1).replace('.', ',')}%`;
+}
+
+function renderGroupSoldLine(el, market) {
+  if (!el) return;
+  if (!market || (!market.soldCount && !market.unconfirmed)) {
+    el.classList.add('hidden');
+    return;
+  }
+  const parts = [`${market.soldCount} vendido${market.soldCount === 1 ? '' : 's'}`];
+  if (market.soldSqm.count) parts.push(`mediana ${formatCurrency(market.soldSqm.median)}/m²`);
+  if (market.offerSqm.count && market.soldSqm.count) parts.push(`anúncios ${formatCurrency(market.offerSqm.median)}/m²`);
+  if (market.pairCount) parts.push(`desconto real ${formatPercentPlain(market.pairDiscountPct)}`);
+  if (market.unconfirmed) parts.push(`${market.unconfirmed} sem valor`);
+  el.textContent = parts.join(' · ');
+  el.title = 'Vendas efetivadas do conjunto (valor negociado). Não entram na mediana de preços pedidos acima.';
+  el.classList.remove('hidden');
+}
+
+function renderSaleBox(node, item) {
+  const box = node.querySelector('.sale-box');
+  if (!box) return;
+  if (!isSold(item)) {
+    box.classList.add('hidden');
+    return;
+  }
+  const sale = item.sale || {};
+  const pair = pairedOfferFactor(item);
+  const cell = (label, value) => `<div><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`;
+  box.querySelector('.sale-box__grid').innerHTML = [
+    cell('Valor vendido', sale.price > 0 ? formatCurrency(sale.price) : 'Não confirmado'),
+    cell('Data', sale.date ? formatDate(sale.date) : '—'),
+    cell('Último anunciado', sale.lastAskingPrice > 0 ? formatCurrency(sale.lastAskingPrice) : '—'),
+    cell('Fator oferta', pair ? pair.factor.toFixed(4).replace('.', ',') : '—'),
+  ].join('');
+  const ver = box.querySelector('.sale-box__ver');
+  ver.textContent = VERIFICATION_LABELS[sale.verification] || VERIFICATION_LABELS.pending;
+  ver.dataset.ver = sale.price > 0 ? (sale.verification || 'pending') : 'unconfirmed';
+  const extras = [
+    SALE_SOURCE_LABELS[sale.source] || 'Fonte não informada',
+    sale.paymentCondition ? PAYMENT_LABELS[sale.paymentCondition] : '',
+    sale.furnished ? 'mobília incluída' : '',
+    sale.swap ? 'com permuta' : '',
+    sale.separateGoods ? `à parte: ${sale.separateGoods}` : '',
+  ].filter(Boolean);
+  box.querySelector('.sale-box__note').textContent = [extras.join(' · '), sale.notes].filter(Boolean).join(' — ');
+  box.classList.remove('hidden');
+}
+
+// ── Diálogo "Registrar venda" ─────────────────────────────────
+
+function saleModalEls() {
+  const $ = (id) => document.getElementById(id);
+  return {
+    modal: $('sale-modal'), title: $('sale-modal-title'), sub: $('sale-modal-sub'),
+    price: $('sm-price'), date: $('sm-date'), source: $('sm-source'), verification: $('sm-verification'),
+    lastAsking: $('sm-last-asking'), payment: $('sm-payment'), furnished: $('sm-furnished'), swap: $('sm-swap'),
+    goods: $('sm-goods'), notes: $('sm-notes'), factor: $('sm-factor'), save: $('sm-save'), cancel: $('sm-cancel'),
+  };
+}
+
+function openSaleDialog(id) {
+  const item = state.items.find((entry) => entry.id === id);
+  if (!item) return;
+  const m = saleModalEls();
+  const sale = item.sale || {};
+  state.saleDialogId = id;
+  const editing = isSold(item);
+  m.title.textContent = editing ? 'Editar venda' : 'Registrar venda';
+  m.save.textContent = editing ? 'Salvar venda' : 'Registrar venda';
+  m.sub.textContent = `${item.title}${item.priceCurrent > 0 ? ` · anunciado por ${formatCurrency(item.priceCurrent)}` : ''}`;
+  m.price.value = sale.price > 0 ? sale.price : '';
+  m.date.value = sale.date || todayISO();
+  m.source.value = sale.source || '';
+  m.verification.value = sale.verification || 'identified';
+  m.lastAsking.value = sale.lastAskingPrice > 0 ? sale.lastAskingPrice : (Number(item.priceCurrent) || '');
+  m.payment.value = sale.paymentCondition || '';
+  m.furnished.checked = Boolean(sale.furnished);
+  m.swap.checked = Boolean(sale.swap);
+  m.goods.value = sale.separateGoods || '';
+  m.notes.value = sale.notes || '';
+  saleGallery?.set(state.photos[id] || []);
+  updateSaleFactorPreview();
+  m.modal.classList.remove('hidden');
+  m.price.focus();
+}
+
+function updateSaleFactorPreview() {
+  const m = saleModalEls();
+  const price = Number(m.price.value);
+  const asking = Number(m.lastAsking.value);
+  if (price > 0 && asking > 0) {
+    const factor = price / asking;
+    const discount = 100 * (asking - price) / asking;
+    m.factor.textContent = discount >= 0
+      ? `Desconto de negociação: ${formatPercentPlain(discount)} · fator oferta ${factor.toFixed(4).replace('.', ',')}`
+      : `Vendido ${formatPercentPlain(-discount)} acima do anunciado · fator oferta ${factor.toFixed(4).replace('.', ',')}`;
+  } else {
+    m.factor.textContent = '';
+  }
+}
+
+function closeSaleDialog() {
+  saleModalEls().modal.classList.add('hidden');
+  state.saleDialogId = null;
+}
+
+async function saveSaleDialog() {
+  const m = saleModalEls();
+  const index = state.items.findIndex((entry) => entry.id === state.saleDialogId);
+  if (index < 0) return closeSaleDialog();
+  const price = Number(m.price.value);
+  if (!(price > 0)) {
+    showToast('Informe o valor efetivamente negociado (maior que zero).', 'error');
+    m.price.focus();
+    return;
+  }
+  if (!m.date.value) {
+    showToast('Informe a data da negociação.', 'error');
+    return;
+  }
+  if (m.date.value > todayISO()) {
+    showToast('A data da negociação não pode estar no futuro.', 'error');
+    return;
+  }
+  if (!m.source.value) {
+    showToast('Informe a fonte da informação.', 'error');
+    m.source.focus();
+    return;
+  }
+  const item = state.items[index];
+  state.items[index] = normalizeItem(registerSale(item, {
+    price,
+    date: m.date.value,
+    source: m.source.value,
+    verification: m.verification.value,
+    lastAskingPrice: Number(m.lastAsking.value) || 0,
+    originalAskingPrice: item.sale?.originalAskingPrice || item.priceInitial,
+    paymentCondition: m.payment.value,
+    furnished: m.furnished.checked,
+    swap: m.swap.checked,
+    separateGoods: m.goods.value,
+    notes: m.notes.value,
+  }));
+  await persistItems();
+  if (saleGallery) await savePhotos(item.id, saleGallery.get());
+  closeSaleDialog();
+  render();
+  showToast('Venda registrada. O histórico do anúncio foi preservado.', 'success');
+}
+
+function bindSaleModalEvents() {
+  const m = saleModalEls();
+  if (!m.modal) return;
+  m.cancel.addEventListener('click', closeSaleDialog);
+  m.save.addEventListener('click', saveSaleDialog);
+  m.price.addEventListener('input', updateSaleFactorPreview);
+  m.lastAsking.addEventListener('input', updateSaleFactorPreview);
+  m.modal.addEventListener('click', (e) => { if (e.target === m.modal) closeSaleDialog(); });
+  m.modal.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSaleDialog(); });
+}
+
+async function undoSaleFor(id, nextStatus = 'active') {
+  const index = state.items.findIndex((entry) => entry.id === id);
+  if (index < 0) return;
+  const confirmed = await confirmDialog({
+    title: 'Desfazer venda',
+    message: 'O imóvel volta a ser tratado como anúncio e sai da base de vendas. Os dados da venda ficam guardados no histórico.',
+    confirmText: 'Desfazer venda',
+  });
+  if (!confirmed) return;
+  state.items[index] = normalizeItem({ ...undoSale(state.items[index]), status: nextStatus });
+  await persistItems();
+  render();
+  showToast('Venda desfeita.', 'success');
+}
+
+// ══════════════════════════════════════════════════════════════
+//  FOTOS ENVIADAS PELO CORRETOR
+// ══════════════════════════════════════════════════════════════
+
+
+function initPhotoGalleries() {
+  const opts = {
+    getMax: () => photoLimit(authState.plan),
+    onLimit: (max) => {
+      if (authState.plan !== 'premium') {
+        showUpgradeModal(`O plano gratuito permite ${max} foto por imóvel (a capa). Assine o Premium para até 5 fotos por imóvel.`);
+      } else {
+        showToast(`Limite de ${max} fotos por imóvel.`, 'info');
+      }
+    },
+    onError: (message) => showToast(message, 'error'),
+  };
+  const formRoot = document.getElementById('form-photos');
+  const saleRoot = document.getElementById('sm-photos');
+  if (formRoot) formGallery = createPhotoGallery(formRoot, opts);
+  if (saleRoot) saleGallery = createPhotoGallery(saleRoot, opts);
+  formGallery?.set([]);
+}
+
+function renderCardPhotos(container, photos) {
+  if (!container) return;
+  container.replaceChildren();
+  container.classList.toggle('hidden', photos.length < 2);
+  for (const [index, src] of photos.entries()) {
+    const img = document.createElement('img');
+    img.src = src;
+    img.alt = index === 0 ? 'Foto de capa' : `Foto ${index + 1}`;
+    img.loading = 'lazy';
+    container.appendChild(img);
   }
 }

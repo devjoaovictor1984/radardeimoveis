@@ -149,6 +149,17 @@ describe('parseLocation', () => {
     expect(parseLocation('Rua X · Quilombo, Cuiabá', 'imovelweb')).toEqual({ neighborhood: 'Quilombo', city: 'Cuiabá' });
     expect(parseLocation('Endereço não informado · Cuiabá, Mato Grosso', 'imovelweb')).toEqual({ neighborhood: '', city: 'Cuiabá' });
   });
+  it('ImovelWeb com número na rua não confunde rua com bairro', () => {
+    expect(parseLocation('Avenida Manoel José de Arruda, 3300 BL 4 APT 201 · Porto, Cuiabá', 'imovelweb'))
+      .toEqual({ neighborhood: 'Porto', city: 'Cuiabá' });
+    expect(parseLocation('Amarílio De Almeida, 215 · Poção, Cuiabá', 'imovelweb'))
+      .toEqual({ neighborhood: 'Poção', city: 'Cuiabá' });
+    expect(parseLocation('Rodovia Arquiteto Hélder Cândia, · Ribeirão do Lipa, Cuiabá', 'imovelweb'))
+      .toEqual({ neighborhood: 'Ribeirão do Lipa', city: 'Cuiabá' });
+    // mesmo sem o portal informado
+    expect(parseLocation('Avenida Marechal Deodoro, 1150 · Centro Norte, Cuiabá'))
+      .toEqual({ neighborhood: 'Centro Norte', city: 'Cuiabá' });
+  });
   it('segmento sem vírgula vira bairro/condomínio', () => {
     expect(parseLocation('VILLAGGIO BRUNELLO · Rua Y', 'vivareal')).toEqual({ neighborhood: 'VILLAGGIO BRUNELLO', city: '' });
   });

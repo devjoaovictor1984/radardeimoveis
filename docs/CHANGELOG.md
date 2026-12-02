@@ -1,3 +1,60 @@
+## 2026-12-02 — v1.7.0 · Free verificado (CPF) e laudos numerados
+- **Free verificado**: login Google + CPF válido e único libera **3 laudos de avaliação completos** (todos os comparáveis, PDF com marca d'água "Versão gratuita"); 1 CPF = 1 conta
+- crédito guardado no Firestore e imposto pelas **regras do Firestore** (sem Cloud Functions): desinstalar/reinstalar não devolve crédito; contador só sobe +1 junto com a criação do laudo
+- CPF nunca sai do navegador: só o hash SHA-256 e os 2 últimos dígitos; modal com consentimento LGPD
+- reemitir o laudo do **mesmo imóvel** não gasta outro crédito
+- **laudos numerados** (RI-XXXX-XXXX) com **QR code** e página pública de verificação `/v/` no Hosting; Premium também recebe número
+- aviso de créditos no topo do painel e no passo de emissão; botão "Emitir laudo (usa 1 crédito)" com confirmação
+- admin: CPF verificado e laudos usados por usuário, botão **+1 laudo** (cortesia)
+- regras: atualização do próprio perfil passa a ser por lista de permissão (email, displayName, lastSeenAt); criação do usuário não aceita campos extras
+- política de privacidade atualizada (login, CPF, laudos verificáveis)
+- testes: 222 → 247 (`tests/trial.test.js`) + `npm run test:rules` (emulador, requer Java)
+- ver `docs/FREE-VERIFICADO.md`
+- **Premium automático (Mercado Pago)**: pagou → premium na hora (webhook); cancelou/pausou → premium até o fim do período pago; cobrança não entrou → free após 5 dias; estorno → free na hora
+- conferência diária (`reconcilePlans`, 04:00) reconsulta todas as assinaturas no MP: webhook perdido se corrige em até 24 h
+- admin (extensão e `/admin`): controle **AUTO · PREMIUM · FREE** por usuário; o manual vence o pagamento até voltar para AUTO; status em texto ("Pago no MP · próxima cobrança…")
+- `/admin`: lista de **pagamentos sem conta vinculada** com botão Vincular
+- checkout corrigido (não exige mais `card_token_id`); preço lido do plano no MP
+- webhook sem deduplicação por chave (perdia "autorizada → cancelada" da mesma assinatura)
+- `BACKEND_ENABLED = true`, permissão `radar-de-imoveis.web.app` no manifest, rewrites no `firebase.json`; **requer as functions publicadas** (plano Blaze), ver `functions/README.md`
+- testes: 247 → 278 (`tests/plan-automation.test.js`) → 289 (`tests/worker.test.js`)
+- backend no **Cloudflare Worker** (`worker/`), Firebase segue no Spark; ver `worker/README.md`
+- login com Google abre a tela **"Escolha uma conta"** (qualquer conta, não só a do perfil do Chrome); cai no login antigo se a tela falhar. Cliente Web OAuth com redirect `https://bclmnbflflgjhhhflcafdchjdmkdimmm.chromiumapp.org/`
+- "Ser Premium" sem login agora pede o login com Google primeiro e abre o checkout já vinculado à conta (não depende mais do e-mail do Mercado Pago)
+
+## 2026-11-28 — v1.6.1 · Depreciação dos anúncios na avaliação
+- campo **Depreciação dos anúncios (%)** em destaque no passo 2 da avaliação: reduz só os preços anunciados (preço e R$/m² × (1 − %)); vendas efetivadas nunca são depreciadas
+- cards de anúncio (painel e laudo): **valor e R$/m² depreciados em destaque**, anunciado em letra pequena embaixo
+- resumo e laudo: **mediana depreciada em destaque** e mediana normal pequena embaixo; com vendas suficientes, os anúncios depreciados aparecem como referência complementar
+- preço estratégico de anúncio: sem vendas pareadas, a margem padrão passa a ser a própria depreciação informada
+- **capa do laudo**: destaque para quem recebe ("Preparado para") e quem elaborou ("Elaborado por", com CRECI e empresa), com o volume do trabalho — imóveis analisados, vendas efetivadas, anúncios, comparáveis no cálculo final, bairros pesquisados — e data de referência, período dos dados, metodologia e emissão
+- testes: 213 → 222 (`tests/depreciation.test.js` e capa do laudo)
+
+## 2026-11-27 — v1.6.0 · Imóveis vendidos como base da avaliação
+- **Imóveis vendidos**: botão `+ Vendido` (reaproveita o cadastro manual, sem exigir link) e ação `✓$ Registrar venda` nos cards de anúncios capturados — valor efetivo, data, fonte, situação (documentada / fonte identificada / pendente), condição de pagamento, mobília, permuta, bens à parte e observações
+- registrar venda preserva preço inicial, histórico de preços, último anunciado, captura, fotos, características e link; recaptura e verificação automática **não sobrescrevem** a venda; "Desfazer venda" guarda a venda no histórico
+- filtro rápido **Todos | Anunciados | Vendidos** com cores (azul anunciado, verde vendido, amarelo pendente, cinza indisponível); filtros de vendas por período (30/90/180 dias, 12 meses, personalizado), verificação e fonte; ordenação "Vendas recentes"; filtro de R$/m²
+- **novo motor de avaliação** (`report/valuation-engine.js`): modalidades Automática (recomendada), Só vendidos, Só anunciados e Combinada; estatísticas separadas de vendas e ofertas; suficiência amostral com regras internas configuráveis; fator oferta pareado por segmento (vendido ÷ último anunciado), nunca aplicado a vendas; equivalência de tipos de área; exclusão/reinclusão de comparáveis; ajustes de homogeneização só com justificativa
+- **laudo** reescrito: valor de mercado estimado, faixa de mercado observada (P25–P75, não é intervalo de confiança), referência dos preços pedidos, preço estratégico de anúncio (fechamento ÷ (1 − margem)), estatísticas separadas, comparáveis vendidos × em oferta, fatores aplicados, memória de cálculo, alertas, limitações, CRECI e data de referência; texto metodológico conforme a modalidade; não se declara PTAM
+- painel de avaliação reorganizado em etapas (progressive disclosure) com resumo ao vivo calculado pela mesma função do PDF
+- conjuntos e estudo de mercado: vendas **saem** da mediana de preços pedidos e ganham bloco próprio "Quanto se pede × quanto se paga"
+- seleção para clientes mostra só imóveis disponíveis (vendidos/retirados ficam fora)
+- CSV: 9 colunas novas no fim (natureza, valor anunciado, valor vendido, data, fonte, verificação, valor unitário, fator oferta, tipo de área); as 15 antigas mantêm a ordem
+- migração automática e idempotente: "Vendido" antigo vira venda **sem valor confirmado** (não presume o último anunciado); avaliações antigas abrem como "Só anunciados" com a depreciação como fator manual — mesmo valor de antes
+- visual: cabeçalho fixo, controles segmentados, foco acessível, cards com cor por natureza
+- **fotos dos imóveis**: galeria no cadastro (`+ Anúncio`, `+ Vendido`, Editar) e no diálogo Registrar venda; fotos reduzidas para JPEG ≤1024 px, primeira = capa nos cards, Seleção para Cliente e Laudo; gratuito 1 foto (capa) por imóvel, Premium até 5; ficam em chave própria (`propertyPhotos`), entram no backup JSON e saem junto quando o imóvel é excluído; permissão `unlimitedStorage` (sem aviso ao usuário) para não esbarrar nos 10 MB
+- corrigido: a recaptura de um anúncio já salvo trocava o `id` do imóvel — o comparável sumia de avaliações e seleções salvas ("excluído da base")
+- corrigido: `formatCurrency(null)` exibia "R$ 0"
+- testes: 143 → 202 (motor, vendas, migração, CSV, laudo); ver `docs/AVALIACAO-VENDAS.md`
+
+## 2026-10-27 — v1.5.0
+- novo **Laudo de avaliação**: cadastro do imóvel avaliado (foto, área, quartos, valor pretendido), escolha dos comparáveis e página do proprietário com valor sugerido (mediana do R$/m² × área − depreciação)
+- faixa sugerida (com os mesmos descontos) e faixa dos anúncios; valor pretendido classificado pela faixa sugerida
+- apontamentos da vistoria (com custo = desconto no valor; sem custo = ponto de atenção) e campo de observações importantes
+- comparáveis sem área: aviso no painel/laudo e campo para informar o m² direto no painel
+- plano gratuito: prévia com 3 comparáveis e sem salvar PDF
+- corrigido: rua com número (ImovelWeb) era lida como bairro/cidade e aparecia no PDF do cliente
+
 ## 2026-04-07 — v1.0.9
 - adicionado capturador da listagem do ZAP Imóveis
 - incluído botão `Salvar no Radar` nos cards do ZAP
