@@ -1,0 +1,734 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Como usar o Radar de Imóveis — guia passo a passo</title>
+<meta name="description" content="Guia interativo do Radar de Imóveis: captura nos portais, anúncio manual, vendidos, conjuntos comparáveis, busca, PDF, Seleção para cliente e Avaliação mercadológica.">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #070c18; --panel: #0e1525; --panel-2: #131d33;
+    --border: rgba(255,255,255,.08); --border-2: rgba(255,255,255,.15);
+    --text: #dce8ff; --muted: #8ba2c7; --muted-2: #5b7194;
+    --accent: #ff8a1d; --accent-2: #ffb15c; --accent-bg: rgba(255,138,29,.1);
+    --sold: #34d399; --sold-bg: rgba(52,211,153,.1);
+    --info: #818cf8; --info-bg: rgba(129,140,248,.1);
+    --warn: #f59e0b; --warn-bg: rgba(245,158,11,.1);
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color: var(--accent-2); }
+  h1, h2, h3, h4, p { margin: 0; }
+  button { font: inherit; cursor: pointer; }
+  kbd, .ui { display: inline-block; padding: 0 7px; border-radius: 6px; border: 1px solid var(--border-2); background: var(--panel-2); font-size: .86em; font-weight: 600; color: #fff; white-space: nowrap; line-height: 1.6; }
+  .ui--accent { background: var(--accent); border-color: var(--accent); color: #1a0d00; }
+  .ui--sold { background: var(--sold); border-color: var(--sold); color: #022c1e; }
+
+  /* Topo */
+  .topbar { position: sticky; top: 0; z-index: 20; background: rgba(7,12,24,.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
+  .topbar__in { max-width: 1180px; margin: 0 auto; padding: 12px 20px; display: flex; align-items: center; gap: 16px; }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; color: #fff; text-decoration: none; white-space: nowrap; }
+  .brand::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+  .search { flex: 1; max-width: 380px; margin-left: auto; position: relative; }
+  .search input { width: 100%; padding: 8px 12px 8px 34px; border-radius: 999px; border: 1px solid var(--border-2); background: var(--panel); color: var(--text); font: inherit; font-size: 14px; }
+  .search input:focus { outline: none; border-color: var(--accent); }
+  .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); opacity: .6; }
+
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px 80px; }
+
+  /* Hero */
+  .hero { padding: 48px 0 28px; }
+  .hero h1 { font-size: clamp(28px, 4vw, 40px); line-height: 1.15; color: #fff; letter-spacing: -.02em; }
+  .hero h1 em { font-style: normal; color: var(--accent); }
+  .hero p { margin-top: 12px; color: var(--muted); max-width: 680px; font-size: 17px; }
+
+  /* Aviso de backup */
+  .alert { margin-top: 24px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 16px 18px; border-radius: 14px; border: 1px solid rgba(245,158,11,.4); background: var(--warn-bg); }
+  .alert__icon { font-size: 26px; }
+  .alert > div { flex: 1; min-width: 240px; }
+  .alert b { color: #fff; }
+  .alert p { color: var(--text); font-size: 14px; margin-top: 2px; }
+  .alert a { color: #1a0d00; background: var(--warn); font-weight: 700; padding: 8px 14px; border-radius: 8px; text-decoration: none; white-space: nowrap; }
+
+  /* Fluxo */
+  .flow { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin: 28px 0 8px; counter-reset: f; }
+  .flow a { text-decoration: none; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; position: relative; transition: border-color .15s, transform .15s; }
+  .flow a:hover { border-color: var(--accent); transform: translateY(-2px); }
+  .flow a::before { counter-increment: f; content: counter(f); display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent-bg); color: var(--accent); font-size: 12px; font-weight: 700; margin-bottom: 6px; }
+  .flow b { display: block; font-size: 14px; color: #fff; }
+  .flow span { font-size: 12px; color: var(--muted); line-height: 1.35; display: block; }
+
+  /* Quiz */
+  .quiz { margin-top: 28px; background: linear-gradient(135deg, rgba(255,138,29,.12), rgba(129,140,248,.06)); border: 1px solid rgba(255,138,29,.25); border-radius: 16px; padding: 22px; }
+  .quiz h2 { font-size: 20px; color: #fff; }
+  .quiz > p { color: var(--muted); margin-top: 4px; }
+  .quiz__opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .quiz__opts button { background: var(--panel); color: var(--text); border: 1px solid var(--border-2); border-radius: 999px; padding: 7px 14px; font-size: 14px; transition: all .15s; }
+  .quiz__opts button:hover, .quiz__opts button.is-on { border-color: var(--accent); color: #fff; background: var(--accent-bg); }
+  .quiz__answer { margin-top: 14px; display: none; align-items: center; gap: 14px; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--border-2); border-radius: var(--radius); padding: 14px 16px; }
+  .quiz__answer.is-on { display: flex; }
+  .quiz__answer p { flex: 1; min-width: 220px; }
+  .quiz__answer a { background: var(--accent); color: #1a0d00; font-weight: 700; padding: 8px 16px; border-radius: 8px; text-decoration: none; white-space: nowrap; }
+
+  /* Layout com índice */
+  .layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 32px; margin-top: 40px; }
+  .toc { position: sticky; top: 76px; align-self: start; display: grid; gap: 2px; }
+  .toc__label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted-2); margin: 0 0 6px 10px; }
+  .toc a { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; color: var(--muted); text-decoration: none; font-size: 14px; border-left: 2px solid transparent; }
+  .toc a:hover { color: #fff; background: var(--panel); }
+  .toc a.is-active { color: #fff; background: var(--panel); border-left-color: var(--accent); }
+  .toc a .done { margin-left: auto; font-size: 11px; color: var(--sold); }
+
+  /* Ferramenta */
+  .tool { background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 26px; margin-bottom: 26px; }
+  .tool.is-hidden { display: none; }
+  .tool__head { display: flex; gap: 14px; align-items: flex-start; }
+  .tool__icon { flex: none; width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; font-size: 22px; background: var(--accent-bg); border: 1px solid rgba(255,138,29,.25); }
+  .tool__head h2 { font-size: 23px; color: #fff; line-height: 1.2; }
+  .tool__where { font-size: 13px; color: var(--muted); margin-top: 4px; }
+  .tool__purpose { margin-top: 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .box { border-radius: var(--radius); padding: 14px 16px; border: 1px solid var(--border); background: var(--panel-2); }
+  .box h4 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 4px; }
+  .box--goal { border-color: rgba(255,138,29,.3); background: var(--accent-bg); }
+  .box--goal h4 { color: var(--accent); }
+  .box--use h4 { color: var(--info); }
+  .box--use { border-color: rgba(129,140,248,.25); background: var(--info-bg); }
+
+  /* Abas */
+  .tabs { display: flex; gap: 4px; margin-top: 22px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+  .tabs button { background: none; border: 0; color: var(--muted); padding: 9px 14px; font-weight: 600; font-size: 14px; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+  .tabs button:hover { color: #fff; }
+  .tabs button.is-on { color: #fff; border-bottom-color: var(--accent); }
+  .pane { display: none; padding-top: 18px; }
+  .pane.is-on { display: block; }
+
+  /* Passo a passo */
+  .stepper__bar { height: 4px; background: var(--panel-2); border-radius: 4px; overflow: hidden; margin-bottom: 14px; }
+  .stepper__bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .25s; }
+  .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .step { display: grid; grid-template-columns: 34px 1fr; gap: 12px; padding: 12px 14px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--panel-2); cursor: pointer; transition: border-color .15s, opacity .15s; }
+  .step:hover { border-color: var(--border-2); }
+  .step.is-current { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(255,138,29,.12); }
+  .step.is-done { opacity: .6; }
+  .step__n { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; background: var(--panel); border: 1px solid var(--border-2); color: var(--muted); }
+  .step.is-current .step__n { background: var(--accent); color: #1a0d00; border-color: var(--accent); }
+  .step.is-done .step__n { background: var(--sold); color: #022c1e; border-color: var(--sold); font-size: 0; }
+  .step.is-done .step__n::after { content: '✓'; font-size: 14px; }
+  .step b { color: #fff; display: block; }
+  .step p { color: var(--muted); font-size: 14px; margin-top: 2px; }
+  .stepper__nav { display: flex; gap: 8px; margin-top: 12px; align-items: center; }
+  .btn { border: 1px solid var(--border-2); background: var(--panel-2); color: var(--text); padding: 7px 14px; border-radius: 8px; font-weight: 600; font-size: 14px; }
+  .btn:hover { border-color: var(--accent); }
+  .btn--primary { background: var(--accent); color: #1a0d00; border-color: var(--accent); }
+  .btn:disabled { opacity: .4; cursor: default; }
+  .stepper__msg { margin-left: auto; font-size: 13px; color: var(--muted); }
+
+  /* Campos */
+  .fields { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .fields th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted-2); padding: 6px 10px; border-bottom: 1px solid var(--border); }
+  .fields td { padding: 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .fields td:first-child { width: 32%; font-weight: 600; color: #fff; }
+  .fields tr.group td { background: var(--panel-2); color: var(--accent-2); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; padding: 7px 10px; }
+  .req { color: var(--accent); font-size: 11px; font-weight: 700; margin-left: 4px; }
+  .ex { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; }
+  .ex::before { content: 'Ex.: '; color: var(--muted-2); }
+
+  /* Dicas e planos */
+  .tips { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
+  .tips li { padding: 10px 14px 10px 40px; border-radius: var(--radius); background: var(--panel-2); border: 1px solid var(--border); position: relative; font-size: 14px; }
+  .tips li::before { position: absolute; left: 14px; top: 10px; }
+  .tips li.do::before { content: '✓'; color: var(--sold); font-weight: 700; }
+  .tips li.dont::before { content: '✕'; color: #f87171; font-weight: 700; }
+  .tips li.tip::before { content: '★'; color: var(--accent); }
+  .plans { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .plan { border-radius: var(--radius); padding: 14px 16px; border: 1px solid var(--border); background: var(--panel-2); font-size: 14px; }
+  .plan h4 { font-size: 13px; margin-bottom: 6px; }
+  .plan--free h4 { color: var(--muted); }
+  .plan--prem { border-color: rgba(245,158,11,.35); background: var(--warn-bg); }
+  .plan--prem h4 { color: var(--warn); }
+  .plan ul { margin: 0; padding-left: 18px; }
+
+  .empty { display: none; text-align: center; padding: 40px; color: var(--muted); }
+  .empty.is-on { display: block; }
+  mark { background: rgba(255,138,29,.35); color: #fff; border-radius: 3px; padding: 0 2px; }
+
+  footer { border-top: 1px solid var(--border); margin-top: 40px; padding: 24px 20px; text-align: center; color: var(--muted-2); font-size: 13px; }
+
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    .toc { position: static; display: flex; overflow-x: auto; gap: 4px; padding-bottom: 6px; }
+    .toc__label { display: none; }
+    .toc a { white-space: nowrap; border-left: 0; border: 1px solid var(--border); }
+    .flow { grid-template-columns: repeat(3, 1fr); }
+  }
+  @media (max-width: 600px) {
+    .tool { padding: 18px; }
+    .tool__purpose, .plans { grid-template-columns: 1fr; }
+    .flow { grid-template-columns: repeat(2, 1fr); }
+    .fields td:first-child { width: 40%; }
+    .search { max-width: none; }
+    .brand span { display: none; }
+  }
+  @media print {
+    .alert a, .topbar, .toc, .quiz, .tabs, .stepper__nav, .stepper__bar { display: none !important; }
+    body { background: #fff; color: #111; }
+    .tool { break-inside: avoid; border-color: #ccc; background: #fff; }
+    .pane { display: block !important; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar__in">
+    <a class="brand" href="#topo">Radar de Imóveis <span>· Como usar</span></a>
+    <label class="search">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" type="search" placeholder="Buscar: CPF, depreciação, conjunto, PDF…" aria-label="Buscar no guia">
+    </label>
+  </div>
+</header>
+
+<main class="wrap" id="topo">
+  <section class="hero">
+    <h1>Como usar o <em>Radar de Imóveis</em></h1>
+    <p>Um guia de cada ferramenta: para que serve, quando usar, como preencher cada campo e o passo a passo. Clique nos passos para ir marcando o que já fez.</p>
+
+    <aside class="alert" role="note">
+      <span class="alert__icon" aria-hidden="true">💾</span>
+      <div>
+        <b>Seus imóveis ficam salvos no navegador, não na nuvem.</b>
+        <p>Desinstalar a extensão, formatar ou trocar de computador apaga a base. Exporte o backup em <b>⬇ JSON</b> pelo rodapé do painel e guarde no Google Drive. Para restaurar, use <b>⬆ Importar JSON</b>. O CSV é só para planilha e não volta para o Radar.</p>
+      </div>
+      <a href="#backup">Como fazer backup →</a>
+    </aside>
+
+    <nav class="flow" aria-label="Fluxo de trabalho recomendado">
+      <a href="#captura"><b>Captar</b><span>Traga anúncios dos portais</span></a>
+      <a href="#conjuntos"><b>Agrupar</b><span>Junte comparáveis em conjuntos</span></a>
+      <a href="#monitorados"><b>Monitorar</b><span>Acompanhe preço e status</span></a>
+      <a href="#vendido"><b>Registrar vendas</b><span>O que o comprador pagou</span></a>
+      <a href="#avaliacao"><b>Avaliar</b><span>Laudo para o proprietário</span></a>
+      <a href="#selecao"><b>Apresentar</b><span>Opções para o comprador</span></a>
+    </nav>
+
+    <section class="quiz" aria-labelledby="quiz-t">
+      <h2 id="quiz-t">O que você quer fazer agora?</h2>
+      <p>Escolha uma opção e veja qual ferramenta usar.</p>
+      <div class="quiz__opts" id="quiz-opts"></div>
+      <div class="quiz__answer" id="quiz-answer" aria-live="polite"><p></p><a href="#">Ver passo a passo</a></div>
+    </section>
+  </section>
+
+  <div class="layout">
+    <nav class="toc" id="toc" aria-label="Ferramentas"><p class="toc__label">Ferramentas</p></nav>
+    <div id="tools"></div>
+  </div>
+  <p class="empty" id="empty">Nada encontrado para essa busca.</p>
+</main>
+
+<footer>Radar de Imóveis · guia de uso · as informações seguem a versão atual da extensão.</footer>
+
+<script>
+/* ════════════════════════════════════════════════════════════════
+   Conteúdo do guia. Cada ferramenta:
+   id, icon, name, where (onde fica), goal (para que serve),
+   use (quando usar — exemplo do dia a dia), steps [[título, texto]],
+   fields [[campo, explicação, exemplo?, obrigatório?]] ou ['# Grupo'],
+   tips [['do'|'dont'|'tip', texto]], free [], premium [].
+   ════════════════════════════════════════════════════════════════ */
+const TOOLS = [
+{
+  id: 'captura', icon: '🧲', name: 'Captura nos portais',
+  where: 'Dentro dos portais: OLX, Viva Real, ZAP Imóveis, Chaves na Mão e ImovelWeb',
+  goal: 'Trazer anúncios para a sua base sem digitar nada: título, preço, área, quartos, bairro, link e foto vêm prontos do portal.',
+  use: 'Você está pesquisando apartamentos de 2 quartos num bairro. Em vez de copiar um por um, captura a busca inteira de uma vez e já cai tudo no mesmo conjunto comparável.',
+  steps: [
+    ['Abra o portal e faça a busca', 'Use os filtros do próprio portal (bairro, tipo, quartos). Quanto mais parecida a busca, melhor o conjunto comparável.'],
+    ['Capture um imóvel', 'Em cada anúncio aparece o botão <span class="ui ui--accent">Capturar</span>. Clique: o painel do Radar abre com o formulário já preenchido, para você revisar.'],
+    ['Revise e escolha o conjunto', 'Confira preço, área e tipo de área. Escolha um <b>Conjunto comparável</b> existente ou crie um novo e clique em <span class="ui ui--accent">Salvar</span>.'],
+    ['Ou capture a busca toda', 'Na página de resultados clique em <span class="ui">Capturar todos no Radar</span>. Informe o conjunto, os bairros, palavras obrigatórias, faixa de preço e marque "Ignorar anúncios de locação". Clique em <span class="ui ui--accent">Iniciar varredura</span>: o Radar percorre a listagem página por página.'],
+    ['Reabra anúncios salvos', 'Quando você entra num anúncio que já está no Radar, aparece o selo <b>Radar de Imóveis</b> com o valor salvo e o valor atual da página. Se mudou, clique em <span class="ui">Atualizar valor no Radar</span>: a alteração fica no histórico.'],
+  ],
+  fields: [
+    ['# Varredura (Capturar todos no Radar)'],
+    ['Conjunto comparável', 'Onde os imóveis capturados vão ser agrupados.', 'Jardim Itália · Apto 2Q'],
+    ['Bairro(s)', 'O Radar confere na localização de cada anúncio e pula os de outro bairro.', 'Jardim Itália, Jardim das Américas'],
+    ['Só capturar anúncios que mencionem', 'Palavras que precisam aparecer no anúncio.', 'piscina, sacada'],
+    ['Faixa de preço (R$)', 'Ignora anúncios abaixo ou acima. Opcional.', '300.000 até 450.000'],
+    ['Ignorar anúncios de locação', 'Deixe marcado para não misturar aluguel (preço por mês) com venda.'],
+  ],
+  tips: [
+    ['do', 'Recapturar um anúncio não apaga nada: data do primeiro registro, fotos e quartos ficam. Só o preço e o status são atualizados, com histórico.'],
+    ['do', 'Se um imóvel capturado já tem venda registrada, a recaptura atualiza o anúncio mas nunca a venda.'],
+    ['dont', 'Não jogue locação e venda no mesmo conjunto. Isso destrói a mediana.'],
+    ['tip', 'O link do anúncio impede duplicidade: o mesmo anúncio não entra duas vezes.'],
+  ],
+  free: ['Até 20 imóveis salvos na base', 'Captura individual e varredura'],
+  premium: ['Imóveis ilimitados'],
+},
+{
+  id: 'anuncio', icon: '➕', name: '+ Anúncio (cadastro manual)',
+  where: 'Painel do Radar, botão laranja + Anúncio no topo',
+  goal: 'Cadastrar à mão um imóvel anunciado que não veio de captura: portal não suportado, placa na rua, anúncio de jornal, WhatsApp, Instagram.',
+  use: 'Passou por uma placa de "Vende-se" no condomínio que você está estudando. Cadastre com o preço pedido para ele entrar no conjunto e na sua análise.',
+  steps: [
+    ['Clique em + Anúncio', 'O formulário "Novo imóvel" abre no painel.'],
+    ['Preencha o básico', 'Título, preço, área e tipo de área. Sem área não há R$/m² nos relatórios.'],
+    ['Escolha o conjunto comparável', 'Selecione um conjunto existente ou escreva um novo em "Novo conjunto".'],
+    ['Detalhe a tipologia', 'Torre, metragem, quartos, final. É o que separa imóveis parecidos de iguais.'],
+    ['Adicione a foto e salve', 'A foto aparece nos PDFs. Clique em <span class="ui ui--accent">Salvar</span>.'],
+  ],
+  fields: [
+    ['Título', 'Nome curto que identifica o imóvel.', 'Apto 2Q 68m² · Ed. Chapada', true],
+    ['Portal', 'De onde veio. Use "Manual" ou "Outro" quando não for portal.'],
+    ['Link', 'URL do anúncio, se houver. Bloqueia cadastro duplicado da mesma oferta.', 'https://...'],
+    ['Preço', 'Valor pedido no anúncio.', '350000'],
+    ['Área (m²)', 'Habilita o R$/m² nos relatórios.', '68'],
+    ['Tipo de área', 'Privativa, construída, total ou terreno. A avaliação não mistura tipos diferentes.'],
+    ['Data de registro', 'Quando você viu o anúncio. Conta os dias de monitoramento.', '', true],
+    ['Status', 'Ativo, Preço alterado, Removido, Vendido, Excluído, Pausado ou Desconhecido.'],
+    ['Conjunto comparável', 'Grupo de imóveis que se comparam entre si.'],
+    ['Novo conjunto', 'Cria um conjunto que passa a aparecer nos próximos cadastros.', 'Cond. Parque Cuiabá · 2Q'],
+    ['Tipologia', 'Detalhe que diferencia dentro do conjunto.', 'Torre A · 68m² · final 03'],
+    ['Cidade / Bairro', 'Localização.', 'Cuiabá · Jardim das Américas'],
+    ['Observação curta', 'Aparece no card.', 'Bom para comparação'],
+    ['Condomínio / edifício', 'Nome do prédio. Vai para a Seleção quando "Nome do condomínio" estiver marcado. Não é o mesmo que o conjunto.', 'Residencial Chapada Pantanal'],
+    ['Fotos', 'Imagem do imóvel para os PDFs.'],
+    ['Observações', 'Anotações suas: motivo do monitoramento, andar, padrão.'],
+  ],
+  tips: [
+    ['do', 'Use Duplicar no card para cadastrar várias unidades parecidas do mesmo prédio.'],
+    ['dont', 'Não misture tipos de área: 68 m² privativos não se comparam com 90 m² totais.'],
+  ],
+  free: ['Conta no limite de 20 imóveis', '1 foto por imóvel (capa)'],
+  premium: ['Imóveis ilimitados', 'Até 5 fotos por imóvel'],
+},
+{
+  id: 'vendido', icon: '✅', name: '+ Vendido (venda efetivada)',
+  where: 'Painel do Radar: botão verde + Vendido, ou ✓$ no card de um anúncio',
+  goal: 'Registrar quanto o comprador realmente pagou. Venda efetivada é a base principal da Avaliação: vale mais que qualquer anúncio.',
+  use: 'Você fechou a venda de um apartamento, ou um parceiro te contou o valor de um negócio no condomínio. Registre: na próxima avaliação daquele prédio, essa venda pesa.',
+  steps: [
+    ['Escolha o caminho', '<b>+ Vendido</b> para uma venda da sua carteira que não tem anúncio salvo (não precisa de link). <b>✓$</b> no card quando o imóvel vendido já é um anúncio capturado.'],
+    ['Informe valor, data e fonte', 'Os três são obrigatórios. É o que torna a venda confiável.'],
+    ['Diga quanto você confia na informação', '"Documentada" se você viu o documento. "Pendente" se ainda vai confirmar.'],
+    ['Detalhe a negociação', 'Último preço anunciado, forma de pagamento, permuta, mobília. É assim que o Radar calcula o desconto real.'],
+    ['Registre', 'Clique em <span class="ui ui--sold">Registrar venda</span>. No ✓$, o histórico do anúncio (preços, fotos, link) fica preservado.'],
+  ],
+  fields: [
+    ['Valor efetivo da venda', 'O valor que o comprador pagou.', '320000', true],
+    ['Data da negociação', 'Quando o negócio fechou. Vendas antigas saem da base conforme o período da avaliação.', '', true],
+    ['Fonte da informação', 'Venda intermediada por você, pela imobiliária, contrato, escritura, financiamento, corretor parceiro, proprietário/comprador, base pública ou outra fonte identificada.', '', true],
+    ['Situação da informação', '<b>Documentada</b>: você conferiu em documento. <b>Fonte identificada</b>: alguém identificável informou. <b>Pendente</b>: ainda não verificada, não entra na base principal da avaliação.'],
+    ['# Condições da negociação'],
+    ['Valor originalmente anunciado', 'Quanto pediam no começo. Opcional.'],
+    ['Último preço anunciado', 'Último preço antes da venda. Com ele o Radar calcula o fator oferta (vendido ÷ anunciado).'],
+    ['Condição de pagamento', 'À vista, financiado etc.'],
+    ['Bens negociados à parte', 'O que entrou no negócio e não é o imóvel.', 'móveis planejados'],
+    ['Mobília incluída / Houve permuta', 'Marque se aconteceu. Isso explica um valor fora da curva.'],
+    ['Observações da venda', 'Qualquer coisa que afetou o preço.', 'comprador pagou à vista com desconto'],
+  ],
+  tips: [
+    ['dont', 'Não use valor venal, de ITBI ou de avaliação bancária como preço de venda.'],
+    ['dont', 'Anúncio removido não significa venda. Só marque vendido com valor e fonte.'],
+    ['tip', 'Na seleção em massa, "→ Vendido" marca vários como vendidos sem valor (pendentes). Depois registre o valor em cada card com ✓$.'],
+    ['do', 'Errou? Use Editar venda ou Desfazer venda no card.'],
+  ],
+  free: ['Registro de vendas liberado', 'Conta no limite de 20 imóveis'],
+  premium: ['Imóveis ilimitados', 'Até 5 fotos por imóvel'],
+},
+{
+  id: 'conjuntos', icon: '🧩', name: 'Conjuntos comparáveis',
+  where: 'Painel do Radar, seção "Conjuntos comparáveis", acima da lista',
+  goal: 'Agrupar imóveis que realmente se comparam (mesmo condomínio, padrão e metragem) e ver a estatística do grupo: mediana, P25, P75, mínimo, máximo e faixa.',
+  use: 'Você quer saber se um apartamento está caro. Monta o conjunto "Ed. Chapada · 2Q 68m²" e vê na hora se o preço dele está abaixo, na média ou acima dos vizinhos.',
+  steps: [
+    ['Crie o conjunto no cadastro', 'Ao capturar ou cadastrar, escreva um nome em "Novo conjunto". Ele fica no catálogo para os próximos.'],
+    ['Clique no conjunto', 'A lista abaixo passa a mostrar só os imóveis dele. "Todos" volta a mostrar tudo.'],
+    ['Leia os indicadores', '<b>Mediana</b>: valor central. <b>P25</b>: 25% mais baratos ficam abaixo. <b>P75</b>: 75% ficam abaixo. <b>Faixa</b>: do mínimo ao máximo.'],
+    ['Veja as cores nos cards', 'Verde = abaixo da faixa · Amarelo = na média · Vermelho = acima da faixa.'],
+    ['Acompanhe e anote', '<span class="ui">📈 Gráfico</span> mostra a evolução de preços. <span class="ui">🔄 Verificar</span> confere preço e status de cada anúncio (abre e fecha abas em segundo plano). <span class="ui">📝 Notas</span> guarda suas observações do grupo.'],
+  ],
+  fields: [
+    ['Nome do conjunto', 'Diga o que une os imóveis: lugar + tipologia.', 'Cond. Parque Cuiabá · 2Q'],
+    ['Notas do conjunto', 'Observações do grupo inteiro, até 500 caracteres.', 'Torre B tem vista para o parque, vale mais'],
+  ],
+  tips: [
+    ['dont', 'Não misture no mesmo conjunto metragens, torres ou padrões muito diferentes. Isso contamina a mediana.'],
+    ['do', 'Prefira vários conjuntos pequenos e coerentes a um conjunto grande e misturado.'],
+    ['tip', '"🔄 Verificar" leva cerca de 6 a 7 segundos por imóvel. Deixe rodando e continue trabalhando.'],
+    ['dont', '"🗑 Excluir" no conjunto apaga todos os imóveis dele. Exporte um backup antes.'],
+  ],
+  free: ['Conjuntos e estatísticas liberados'],
+  premium: ['Sem limite de imóveis por conjunto'],
+},
+{
+  id: 'monitorados', icon: '📋', name: 'Imóveis monitorados',
+  where: 'Painel do Radar, lista de cards abaixo dos conjuntos',
+  goal: 'A sua base de imóveis. Cada card mostra preço, R$/m², há quantos dias você acompanha, histórico de alterações e como ele se compara com o conjunto.',
+  use: 'Toda semana você abre a lista ordenada por "+ Monitorados" para ver quem está parado há muito tempo. Esse proprietário provavelmente aceita negociar.',
+  steps: [
+    ['Leia o card', 'Preço, R$/m², data do primeiro registro, dias monitorado e a variação em relação à mediana do conjunto.'],
+    ['Abra os detalhes', '<span class="ui">⤢</span> expande o card: comparativo do conjunto, venda efetivada e "Histórico de alterações".'],
+    ['Atualize o status', 'Use os botões de status: Ativo, Preço alterado, Removido, Vendido…, Excluído, Pausado.'],
+    ['Edite rápido', '<span class="ui">✏</span> edita, <span class="ui">✓$</span> registra a venda, Duplicar copia o imóvel.'],
+    ['Trabalhe em massa', '<span class="ui">☐</span> ativa a seleção em massa: marque vários e use → Ativo, → Vendido, → Removido, Seleção p/ cliente, Comparáveis p/ avaliação, ⬇ CSV ou 🗑 Excluir.'],
+    ['Faça backup', 'Os imóveis ficam só neste navegador. No rodapé do painel, <span class="ui">⬇ JSON</span> salva o backup e <span class="ui">⬆ Importar JSON</span> restaura. Veja <a href="#backup">Seus dados e backup</a>.'],
+  ],
+  fields: [
+    ['# Status'],
+    ['Ativo', 'Anúncio no ar.'],
+    ['Preço alterado', 'O preço mudou desde a captura.'],
+    ['Removido', 'Saiu do ar. Não quer dizer que vendeu.'],
+    ['Vendido', 'Venda efetivada. Pede valor, data e fonte.'],
+    ['Excluído / desconsiderado', 'Fica na base, mas fora das análises.'],
+    ['Pausado', 'Proprietário suspendeu a venda.'],
+  ],
+  tips: [
+    ['tip', 'Ordenar por "+ Monitorados" mostra os encalhados, ótimos para negociação.'],
+    ['do', 'Seus dados ficam no seu navegador. Faça backup em JSON de vez em quando.'],
+    ['dont', 'Desinstalar a extensão sem backup apaga a base local.'],
+  ],
+  free: ['Até 20 imóveis', 'Exportar JSON e CSV'],
+  premium: ['Imóveis ilimitados'],
+},
+{
+  id: 'busca', icon: '🔍', name: 'Busca e filtros',
+  where: 'Painel do Radar, barra acima da lista: busca, ordenação, Filtros e ☐',
+  goal: 'Achar rápido qualquer imóvel da base e montar recortes (preço, m², quartos, bairro) que viram Seleção para o cliente ou comparáveis da Avaliação.',
+  use: 'Um cliente pede "3 quartos até R$ 500 mil no Jardim Itália". Você filtra e clica em "Montar seleção com estes": em segundos a seleção está pronta.',
+  steps: [
+    ['Busque', 'Digite em "Buscar por ID, nome ou valor…". Serve para código, título ou preço.'],
+    ['Ordene', 'Preço ↑↓, Data ↑↓, + Monitorados, R$/m² ↑ ou Vendas recentes.'],
+    ['Abra os Filtros', 'Clique em <span class="ui">Filtros</span> e preencha só o que importa para o cliente.'],
+    ['Separe anunciado de vendido', 'Use Todos / Anunciados / Vendidos. Nos vendidos aparecem período, verificação e fonte.'],
+    ['Use o resultado', '<span class="ui ui--accent">Montar seleção com estes</span> leva os filtrados para a Seleção. Na Avaliação, "+ Da lista filtrada" usa o mesmo recorte.'],
+  ],
+  fields: [
+    ['Preço mín. / máx.', 'Faixa de valor.', '300.000 a 500.000'],
+    ['Área mín. / máx.', 'Faixa de metragem.', '60 a 90 m²'],
+    ['R$/m² mín. / máx.', 'Bom para achar oportunidades abaixo do mercado.'],
+    ['Quartos / Vagas', '1+, 2+, 3+, 4+.'],
+    ['Tipo / Portal', 'Apartamento, casa, terreno… / OLX, Viva Real, Manual…'],
+    ['Bairro, cidade ou condomínio', 'Texto livre.', 'Jardim Itália'],
+    ['# Só para vendidos'],
+    ['Período', '30, 90, 180 dias, 12 meses ou um período escolhido.'],
+    ['Verificação / Fonte', 'Mostra só vendas documentadas, por exemplo.'],
+  ],
+  tips: [
+    ['do', '"Limpar filtros" volta para a lista completa.'],
+    ['tip', 'Clicar num conjunto também filtra a lista. Combine com os filtros para recortes finos.'],
+  ],
+  free: ['Busca e filtros liberados'],
+  premium: ['Os mesmos recursos, sem limite de base'],
+},
+{
+  id: 'pdf', icon: '📊', name: 'PDF (relatório de mercado)',
+  where: 'Painel do Radar, botão PDF no topo',
+  goal: 'O estudo de mercado detalhado: todos os conjuntos com mediana, faixa, R$/m², depreciação e referência de custo de construção. É a análise mais técnica, para você embasar sua opinião.',
+  use: 'Antes de visitar um proprietário, você gera o relatório dos conjuntos do bairro para entender o mercado a fundo. Depois, para o proprietário, você manda a Avaliação.',
+  steps: [
+    ['Clique em PDF', 'Abre "Exportar relatório PDF".'],
+    ['Dê nome e finalidade', 'Título, Cliente / Finalidade e Responsável pela análise aparecem na capa.'],
+    ['Ajuste os parâmetros', 'Depreciação para descontar a gordura dos anúncios. SINAPI e terreno são opcionais.'],
+    ['Escolha os conjuntos', 'Marque os conjuntos que entram, ou "Todos". Marque "Incluir imóveis sem conjunto" se quiser os soltos.'],
+    ['Gere', 'Clique em <span class="ui ui--accent">Gerar relatório PDF</span>.'],
+  ],
+  fields: [
+    ['Título do relatório', 'Aparece na capa.', 'Laudo de Amostragem de Mercado'],
+    ['Cliente / Finalidade', 'Para quem ou para quê.', 'João Silva — Av. Mato Grosso'],
+    ['Responsável pela análise', 'Seu nome ou da empresa.'],
+    ['Taxa de depreciação (%)', 'Desconta a superestimação dos anúncios. Sugestão: 5 a 15%. Use 0 para omitir a coluna.', '10'],
+    ['Custo de construção — SINAPI (R$/m²)', 'Custo de construir por m² na sua cidade. Compara com o m² pedido. Opcional.', '2400'],
+    ['Valor do m² do terreno (R$/m²)', 'Valor de mercado do terreno na região. Opcional.', '1200'],
+    ['Conjuntos a incluir', 'Quais grupos entram no relatório.'],
+  ],
+  tips: [
+    ['tip', 'Use o PDF para você e a Avaliação para o cliente. O PDF é análise; a Avaliação é o laudo com valor.'],
+    ['do', 'Configure a marca em ⚙ (logo e nome da empresa) para o PDF sair com a sua identidade.'],
+  ],
+  free: ['Relatório com 1 conjunto visível (os demais ficam bloqueados)'],
+  premium: ['Todos os conjuntos', 'Sua logo e nome da empresa no PDF'],
+},
+{
+  id: 'selecao', icon: '🗂️', name: 'Seleção (para o cliente comprador)',
+  where: 'Painel do Radar, botão Seleção no topo',
+  goal: 'Montar uma vitrine de imóveis para o comprador, com fotos e sem links, portal ou anunciante. O cliente vê as opções mas não consegue ir direto ao anunciante. Uma versão interna com os links fica com você.',
+  use: 'É a ferramenta para captar e fidelizar o cliente: ele recebe um PDF bonito com as opções que combinam com o que pediu, e o contato continua sendo você.',
+  steps: [
+    ['Filtre a lista', 'Use Busca e filtros (preço, m², quartos, bairro) até sobrar o que o cliente quer.'],
+    ['Abra a Seleção', 'Clique em <span class="ui">Seleção</span>, ou direto em "Montar seleção com estes" nos filtros.'],
+    ['Adicione os imóveis', '<span class="ui">+ Da lista filtrada</span> adiciona tudo o que está filtrado. <span class="ui">+ Selecionados</span> adiciona os marcados com ☐.'],
+    ['Personalize', 'Cliente, seu contato, título e uma mensagem de abertura. Escolha o que mostrar: fotos, bairro, condomínio.'],
+    ['Gere os dois PDFs', '<span class="ui ui--accent">PDF do cliente</span> para enviar. <span class="ui">Versão interna</span> com os links e os mesmos códigos, para você. Escolha A4 ou Celular.'],
+    ['Salve', '<span class="ui">Salvar</span> guarda a seleção para editar depois.'],
+  ],
+  fields: [
+    ['Cliente', 'Nome de quem vai receber.', 'Família Souza'],
+    ['Corretor / contato', 'Como o cliente fala com você.', 'Ana · (65) 99999-0000'],
+    ['Título', 'Título do PDF.', 'Seleção de imóveis'],
+    ['Mensagem de abertura', 'Texto pessoal no começo.', 'Separei as opções que mais combinam com o que conversamos.'],
+    ['# O que mostrar'],
+    ['Fotos', 'Mostra as fotos dos imóveis.'],
+    ['Bairro', 'Mostra o bairro.'],
+    ['Taxa de condomínio', 'Mostra o valor do condomínio.'],
+    ['Nome do condomínio', 'Desmarcado por padrão: com o nome, o cliente acha o anúncio sozinho.'],
+    ['Tempo de anúncio', 'Conta a partir da primeira captura no Radar. O anúncio pode ser mais antigo.'],
+    ['Taxa de depreciação (%)', 'Mostra um valor sugerido abaixo do preço pedido. 0 = não mostrar.', '5'],
+    ['Formato', 'A4 para imprimir ou Celular para mandar no WhatsApp.'],
+  ],
+  tips: [
+    ['do', 'Os códigos do PDF do cliente e da versão interna são os mesmos: quando o cliente disser "gostei do 3", você acha o link na versão interna.'],
+    ['dont', 'Cuidado ao marcar "Nome do condomínio": facilita o cliente procurar o anúncio por conta própria.'],
+    ['tip', 'Formato Celular fica ótimo no WhatsApp.'],
+  ],
+  free: ['Prévia com até 3 imóveis'],
+  premium: ['Imóveis ilimitados na seleção', 'Imprimir e salvar o PDF', 'Sua marca no PDF'],
+},
+{
+  id: 'avaliacao', icon: '🏷️', name: 'Avaliação (laudo para o proprietário)',
+  where: 'Painel do Radar, botão Avaliação no topo',
+  goal: 'O laudo para enviar ao cliente proprietário: quanto o imóvel vale, com base no que compradores pagaram por imóveis parecidos, e o preço estratégico de anúncio. Sai numerado e com QR code para quem receber conferir a autenticidade.',
+  use: 'O proprietário acha que o apartamento vale R$ 600 mil. Você mostra, com vendas reais e anúncios do prédio, que o mercado paga R$ 520 mil e que anunciar por R$ 550 mil é o caminho para vender.',
+  steps: [
+    ['1 · Imóvel avaliando', 'Cadastre o imóvel do proprietário: identificação, tipo, área, quartos, bairro, cidade e o valor que ele pretende. Inclua foto e as observações da vistoria.'],
+    ['2 · Comparáveis e modalidade', 'Adicione os comparáveis: <span class="ui ui--sold">+ Vendidos semelhantes</span> (vendas do mesmo tipo e cidade), <span class="ui">+ Da lista filtrada</span> ou <span class="ui">+ Selecionados</span>. Deixe a modalidade em <b>Automática</b>.'],
+    ['Confira o resultado', 'Veja a faixa de mercado (P25–P75), a posição do valor pretendido e o preço de anúncio. A "Memória de cálculo" mostra a conta inteira.'],
+    ['3 · Estratégia de anúncio', 'Defina o fechamento pretendido e a margem esperada. Preço de anúncio = fechamento ÷ (1 − margem). Se quiser, informe o seu preço.'],
+    ['✎ Dados do laudo', 'Proprietário, data de referência, seu nome, CRECI, título e mensagem de abertura.'],
+    ['Gere e envie', 'Clique em <span class="ui ui--accent">Gerar laudo</span>. O laudo recebe um número RI-XXXX-XXXX e um QR code. Quem recebe confere em radar-de-imoveis.web.app/v/. Use <span class="ui">Salvar</span> para voltar depois.'],
+  ],
+  fields: [
+    ['# 1 · Imóvel avaliando'],
+    ['Identificação', 'Como o imóvel aparece no laudo.', 'Apto 302 · Ed. Chapada'],
+    ['Tipo', 'Apartamento, casa, sobrado, cobertura, kitnet, terreno, comercial ou rural.'],
+    ['Valor pretendido (R$)', 'Quanto o proprietário quer. Opcional: o laudo mostra onde ele cai na faixa de mercado.'],
+    ['Área de referência (m²) e Tipo de área', 'Use o mesmo tipo de área dos comparáveis (privativa com privativa).', '60 · Privativa'],
+    ['Quartos, Banheiros, Vagas', 'Características principais.', '3 · 2 · 2'],
+    ['Condomínio, Bairro, Cidade', 'Localização.', 'Jardim Itália · Cuiabá'],
+    ['Descrição', 'Diferenciais do imóvel.', 'Reformada em 2023, piscina, área gourmet'],
+    ['Observações importantes', 'Aparecem em destaque no laudo, para alertar o proprietário.', 'no estado atual pode não passar na engenharia do banco (piso soltando)'],
+    ['Apontamentos de vistoria', 'Com custo, o valor é descontado do valor estimado. Sem custo, entra como ressalva. Não lance o que já está refletido no preço dos comparáveis.'],
+    ['# 2 · Comparáveis e modalidade'],
+    ['Modalidade', '<b>Automática</b>: vendas como base quando há o suficiente, senão usa ofertas e declara a limitação. <b>Só vendidos</b>, <b>Só anunciados</b> ou <b>Combinada</b> (vendas + ofertas pelo fator oferta).'],
+    ['Depreciação dos anúncios (%)', 'Reduz só os preços anunciados. Vendas efetivadas nunca são depreciadas.', '10'],
+    ['# 3 · Estratégia de anúncio'],
+    ['Fechamento pretendido (R$)', 'Por quanto você quer fechar. Em branco = valor estimado.'],
+    ['Margem esperada (%)', 'Margem de negociação. Em branco = calculada pelas vendas pareadas.', '5'],
+    ['Preço de anúncio definido pelo corretor', 'Substitui o preço calculado. Opcional.'],
+    ['# ⚙ Critérios e tratamentos'],
+    ['Mínimo de vendas válidas', 'Quantas vendas para a avaliação usar vendas como base.', '3'],
+    ['Período das vendas', '90, 180 dias, 12 ou 24 meses, ou qualquer data.'],
+    ['Dispersão máxima (%)', '(P75 − P25) ÷ mediana. Acima disso, a amostra é considerada heterogênea.', '30'],
+    ['Sem depreciação informada', 'Usar o desconto pareado, usar mesmo com poucos pares, ou não depreciar.'],
+    ['Incluir vendas pendentes', 'Por padrão, vendas não verificadas ficam fora da base.'],
+    ['# ✎ Dados do laudo'],
+    ['Proprietário', 'Para quem é o laudo.', 'Sr. Carlos Lima'],
+    ['Data de referência', 'Data do valor.'],
+    ['Profissional responsável e CRECI', 'Seu nome, contato e registro.', 'Ana Souza · (65) 99999-0000'],
+    ['Título e Mensagem de abertura', 'Texto da capa.', 'Levantamos vendas e anúncios de imóveis semelhantes ao seu para chegar a um valor realista.'],
+  ],
+  tips: [
+    ['do', 'Quanto mais vendas registradas no conjunto, mais forte o laudo. Registre toda venda que souber em + Vendido.'],
+    ['do', 'Valor de mercado não é preço de anúncio: a estratégia muda o preço de anúncio, nunca o valor estimado.'],
+    ['tip', 'Reemitir o laudo do mesmo imóvel não gasta outro crédito, mesmo trocando os comparáveis.'],
+    ['dont', 'O laudo não mostra links, portal, anunciante nem quem informou a venda. Não coloque esses dados nas observações.'],
+  ],
+  free: ['Prévia com até 3 comparáveis', 'Com CPF verificado: 3 laudos completos, com marca d\'água "Versão gratuita"'],
+  premium: ['Laudos ilimitados', 'PDF sem marca d\'água', 'Sua logo e nome da empresa'],
+},
+{
+  id: 'backup', icon: '💾', name: 'Seus dados e backup',
+  where: 'Painel do Radar, rodapé "Backup dos dados": ⬇ JSON · ⬇ CSV · ⬆ Importar JSON',
+  goal: 'Os seus imóveis ficam guardados no armazenamento do próprio navegador (Chrome), no seu computador. Não ficam na nuvem. Para não perder nada, exporte o backup em JSON e, quando precisar, importe de volta.',
+  use: 'Vai trocar de computador, formatar a máquina ou usar o Radar em outro Chrome? Antes, exporte o JSON. No computador novo, instale a extensão e importe o arquivo: tudo volta.',
+  steps: [
+    ['Entenda onde ficam os dados', 'Imóveis, conjuntos, vendas, fotos, seleções e avaliações salvas ficam <b>só neste navegador</b>. Entrar com a mesma conta Google em outro computador <b>não</b> traz os imóveis.'],
+    ['Exporte o backup completo', 'No rodapé do painel, clique em <span class="ui">⬇ JSON</span>. Baixa o arquivo <b>radar-imoveis-backup-AAAA-MM-DD.json</b> com os imóveis, os conjuntos, as fotos, as Seleções e Avaliações salvas e a marca do relatório.'],
+    ['Guarde o arquivo fora do computador', 'Salve no Google Drive, no e-mail ou num pendrive. Backup que fica só no mesmo computador se perde junto com ele.'],
+    ['Restaure quando precisar', 'Clique em <span class="ui">⬆ Importar JSON</span> e escolha o arquivo. O Radar <b>mescla</b> com o que já existe: imóveis com o mesmo link são atualizados (sem zerar os dias), os novos são adicionados e nada da base atual é apagado.'],
+    ['Use o CSV para planilha', '<span class="ui">⬇ CSV</span> abre no Excel ou no Google Planilhas, bom para analisar ou mandar para alguém. <b>O CSV não volta para o Radar</b>: para restaurar, use sempre o JSON.'],
+  ],
+  fields: [
+    ['# Botões do rodapé'],
+    ['⬇ JSON', 'Backup completo para restaurar: imóveis, conjuntos comparáveis, fotos, Seleções, Avaliações e marca.'],
+    ['⬆ Importar JSON', 'Restaura um backup JSON mesclando com a base atual. Pede confirmação antes.'],
+    ['⬇ CSV', 'Planilha dos imóveis para Excel ou Google Planilhas. Só exporta, não importa.'],
+    ['# O que vai e o que não vai no backup JSON'],
+    ['Vai', 'Imóveis anunciados e vendidos (com a venda, o histórico e os dias de monitoramento), conjuntos comparáveis, fotos, Seleções salvas, Avaliações salvas e a marca do relatório (logo e nome da empresa).'],
+    ['Seleções e Avaliações', 'Na importação, as que você já tem não são apagadas. A mesma seleção ou avaliação fica com a versão mais recente.'],
+    ['Marca', 'Só é importada se este navegador ainda não tem marca configurada. A sua marca atual nunca é trocada.'],
+    ['Backups antigos', 'Arquivos exportados antes da versão 1.7.1 têm só imóveis, conjuntos e fotos. Exporte de novo para ter o backup completo.'],
+    ['# O que fica na nuvem (na sua conta Google)'],
+    ['Conta e plano', 'Seu login, o plano (Free ou Premium) e os créditos de laudo grátis. Isso acompanha você em qualquer computador.'],
+    ['Laudos emitidos', 'O número RI-XXXX-XXXX de cada laudo, para a página de verificação. O PDF em si fica com você.'],
+  ],
+  tips: [
+    ['dont', 'Desinstalar a extensão, remover o perfil do Chrome, formatar ou trocar de computador apaga os imóveis. Exporte o JSON antes.'],
+    ['do', 'Crie o hábito: exporte o JSON toda semana e guarde no Google Drive.'],
+    ['do', 'Importar não apaga nada: dá para juntar a base de dois computadores importando o JSON de um no outro.'],
+    ['dont', 'Não tente restaurar com o CSV. Ele serve só para planilha.'],
+    ['tip', 'O nome do arquivo tem a data. Guarde os últimos backups e use o mais recente para restaurar.'],
+  ],
+  free: ['Exportar JSON e CSV', 'Importar JSON'],
+  premium: ['Os mesmos recursos de backup'],
+},
+];
+
+const QUIZ = [
+  ['Trazer anúncios de um portal', 'captura', 'Use a <b>Captura nos portais</b>: botão Capturar em cada anúncio ou "Capturar todos no Radar" na busca.'],
+  ['Anotar um imóvel que vi fora dos portais', 'anuncio', 'Use <b>+ Anúncio</b>: cadastro manual para placa, jornal ou WhatsApp.'],
+  ['Registrar uma venda que fechei ou soube', 'vendido', 'Use <b>+ Vendido</b> (ou ✓$ no card). Venda real é a base mais forte da avaliação.'],
+  ['Mandar opções para um comprador', 'selecao', 'Use a <b>Seleção</b>: PDF com fotos e sem links, para o cliente continuar falando com você.'],
+  ['Dizer ao proprietário quanto vale', 'avaliacao', 'Use a <b>Avaliação</b>: laudo numerado com valor de mercado e preço de anúncio, para enviar ao cliente.'],
+  ['Estudar o mercado a fundo', 'pdf', 'Use o <b>PDF</b>: relatório detalhado de todos os conjuntos, com mediana, faixa e depreciação.'],
+  ['Saber se um imóvel está caro', 'conjuntos', 'Use os <b>Conjuntos comparáveis</b>: as cores mostram se está abaixo, na média ou acima.'],
+  ['Achar um imóvel na minha base', 'busca', 'Use a <b>Busca e filtros</b>: por código, nome, valor, bairro, quartos.'],
+  ['Ver quem está encalhado', 'monitorados', 'Em <b>Imóveis monitorados</b>, ordene por "+ Monitorados".'],
+  ['Trocar de computador ou fazer backup', 'backup', 'Veja <b>Seus dados e backup</b>: os imóveis ficam no navegador. Exporte o JSON e importe no computador novo.'],
+];
+
+/* ── Render ────────────────────────────────────────────────────── */
+const $ = (s, el = document) => el.querySelector(s);
+const STORE = 'radar-guia-progresso';
+const progress = JSON.parse(localStorage.getItem(STORE) || '{}');
+const saveProgress = () => localStorage.setItem(STORE, JSON.stringify(progress));
+
+function fieldsTable(rows) {
+  return `<table class="fields"><thead><tr><th>Campo</th><th>Como preencher</th></tr></thead><tbody>${
+    rows.map((r) => r[0].startsWith('# ')
+      ? `<tr class="group"><td colspan="2">${r[0].slice(2)}</td></tr>`
+      : `<tr><td>${r[0]}${r[3] ? '<span class="req">obrigatório</span>' : ''}</td><td>${r[1]}${r[2] ? `<span class="ex">${r[2]}</span>` : ''}</td></tr>`
+    ).join('')}</tbody></table>`;
+}
+
+function toolHtml(t) {
+  return `
+  <article class="tool" id="${t.id}" data-tool="${t.id}">
+    <div class="tool__head">
+      <div class="tool__icon" aria-hidden="true">${t.icon}</div>
+      <div><h2>${t.name}</h2><p class="tool__where">📍 ${t.where}</p></div>
+    </div>
+    <div class="tool__purpose">
+      <div class="box box--goal"><h4>Para que serve</h4><p>${t.goal}</p></div>
+      <div class="box box--use"><h4>Quando usar</h4><p>${t.use}</p></div>
+    </div>
+    <div class="tabs" role="tablist">
+      <button role="tab" class="is-on" data-pane="steps">Passo a passo</button>
+      <button role="tab" data-pane="fields">Como preencher</button>
+      <button role="tab" data-pane="tips">Dicas</button>
+      <button role="tab" data-pane="plans">Free × Premium</button>
+    </div>
+    <div class="pane is-on" data-pane="steps">
+      <div class="stepper__bar"><i></i></div>
+      <ol class="steps">${t.steps.map((s, i) => `
+        <li class="step" data-i="${i}" tabindex="0"><span class="step__n">${i + 1}</span><div><b>${s[0]}</b><p>${s[1]}</p></div></li>`).join('')}
+      </ol>
+      <div class="stepper__nav">
+        <button class="btn" data-act="prev">← Anterior</button>
+        <button class="btn btn--primary" data-act="next">Feito, próximo →</button>
+        <button class="btn" data-act="reset">Recomeçar</button>
+        <span class="stepper__msg"></span>
+      </div>
+    </div>
+    <div class="pane" data-pane="fields">${fieldsTable(t.fields)}</div>
+    <div class="pane" data-pane="tips"><ul class="tips">${t.tips.map(([k, s]) => `<li class="${k}">${s}</li>`).join('')}</ul></div>
+    <div class="pane" data-pane="plans"><div class="plans">
+      <div class="plan plan--free"><h4>Free</h4><ul>${t.free.map((s) => `<li>${s}</li>`).join('')}</ul></div>
+      <div class="plan plan--prem"><h4>★ Premium</h4><ul>${t.premium.map((s) => `<li>${s}</li>`).join('')}</ul></div>
+    </div></div>
+  </article>`;
+}
+
+$('#tools').innerHTML = TOOLS.map(toolHtml).join('');
+$('#toc').insertAdjacentHTML('beforeend', TOOLS.map((t) => `<a href="#${t.id}" data-toc="${t.id}">${t.icon} ${t.name.split(' (')[0]}<span class="done"></span></a>`).join(''));
+
+/* Passo a passo com progresso salvo */
+function paintSteps(card) {
+  const id = card.dataset.tool;
+  const total = card.querySelectorAll('.step').length;
+  const done = progress[id] || 0;
+  card.querySelectorAll('.step').forEach((el, i) => {
+    el.classList.toggle('is-done', i < done);
+    el.classList.toggle('is-current', i === done);
+  });
+  $('.stepper__bar i', card).style.width = `${(done / total) * 100}%`;
+  $('[data-act="prev"]', card).disabled = done === 0;
+  $('[data-act="next"]', card).disabled = done >= total;
+  $('.stepper__msg', card).textContent = done >= total ? 'Pronto! Você concluiu esta ferramenta. 🎉' : `Passo ${done + 1} de ${total}`;
+  $(`[data-toc="${id}"] .done`).textContent = done >= total ? '✓' : (done ? `${done}/${total}` : '');
+}
+
+document.querySelectorAll('.tool').forEach((card) => {
+  const id = card.dataset.tool;
+  const total = card.querySelectorAll('.step').length;
+  const set = (n) => { progress[id] = Math.max(0, Math.min(total, n)); saveProgress(); paintSteps(card); };
+  card.addEventListener('click', (e) => {
+    const tab = e.target.closest('[role="tab"]');
+    if (tab) {
+      card.querySelectorAll('[role="tab"]').forEach((b) => b.classList.toggle('is-on', b === tab));
+      card.querySelectorAll('.pane').forEach((p) => p.classList.toggle('is-on', p.dataset.pane === tab.dataset.pane));
+      return;
+    }
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'next') set((progress[id] || 0) + 1);
+    if (act === 'prev') set((progress[id] || 0) - 1);
+    if (act === 'reset') set(0);
+    const step = e.target.closest('.step');
+    if (step) { const i = Number(step.dataset.i); set(i < (progress[id] || 0) ? i : i + 1); }
+  });
+  card.addEventListener('keydown', (e) => {
+    const step = e.target.closest('.step');
+    if (step && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); step.click(); }
+  });
+  paintSteps(card);
+});
+
+/* Quiz */
+$('#quiz-opts').innerHTML = QUIZ.map((q, i) => `<button type="button" data-q="${i}">${q[0]}</button>`).join('');
+$('#quiz-opts').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-q]'); if (!b) return;
+  const [, id, text] = QUIZ[b.dataset.q];
+  document.querySelectorAll('#quiz-opts button').forEach((x) => x.classList.toggle('is-on', x === b));
+  const ans = $('#quiz-answer');
+  $('p', ans).innerHTML = text;
+  $('a', ans).href = `#${id}`;
+  ans.classList.add('is-on');
+});
+
+/* Índice: destaca a ferramenta visível */
+const io = new IntersectionObserver((entries) => entries.forEach((en) => {
+  if (en.isIntersecting) document.querySelectorAll('[data-toc]').forEach((a) => a.classList.toggle('is-active', a.dataset.toc === en.target.id));
+}), { rootMargin: '-40% 0px -55% 0px' });
+document.querySelectorAll('.tool').forEach((t) => io.observe(t));
+
+/* Busca no guia */
+const plain = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const index = TOOLS.map((t) => ({ id: t.id, text: plain(JSON.stringify(t).replace(/<[^>]+>/g, ' ')) }));
+$('#q').addEventListener('input', (e) => {
+  const q = plain(e.target.value.trim());
+  let shown = 0;
+  index.forEach(({ id, text }) => {
+    const hit = !q || text.includes(q);
+    $(`#${id}`).classList.toggle('is-hidden', !hit);
+    $(`[data-toc="${id}"]`).style.display = hit ? '' : 'none';
+    if (hit) shown += 1;
+  });
+  $('#empty').classList.toggle('is-on', shown === 0);
+  if (q && shown) {
+    // abre a aba onde o termo aparece
+    TOOLS.forEach((t) => {
+      const card = $(`#${t.id}`); if (card.classList.contains('is-hidden')) return;
+      const where = [['steps', t.steps], ['fields', t.fields], ['tips', t.tips], ['plans', [t.free, t.premium]]]
+        .find(([, d]) => plain(JSON.stringify(d).replace(/<[^>]+>/g, ' ')).includes(q));
+      if (where) $(`[role="tab"][data-pane="${where[0]}"]`, card).click();
+    });
+  }
+});
+</script>
+</body>
+</html>

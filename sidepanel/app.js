@@ -1,4 +1,4 @@
-import { signInWithGoogle, signOut as firebaseSignOut, fetchUserPlan, fetchUserRole, fetchUserProfile, ensureUserDocument, adminListUsers, adminSetPlanMode, adminSetTrialLimit, refreshIdToken, claimPlan, createSubscriptionCheckout, registerCpf, issueReport } from '../firebase/api.js';
+import { signInWithGoogle, signOut as firebaseSignOut, fetchUserPlan, fetchUserRole, fetchUserProfile, ensureUserDocument, adminListUsers, adminSetPlanMode, adminSetTrialLimit, adminDeleteUser, refreshIdToken, claimPlan, createSubscriptionCheckout, registerCpf, issueReport } from '../firebase/api.js';
 import { describePlan } from '../shared/plan-status.js';
 import { cleanCpf, cpfHash, formatCpfInput, isValidCpf, maskedCpf, trialStatus } from '../shared/trial.js';
 import { PLAN_LIMITS, MERCADO_PAGO_FALLBACK_URL } from '../firebase/config.js';
@@ -14,6 +14,9 @@ import { PHOTO_STORAGE_KEY, mergePhotoMaps, normalizePhotoList, normalizePhotoMa
 import { createPhotoGallery } from './photo-utils.js';
 import { createSelectionPanel } from './selection-panel.js';
 import { createAppraisalPanel } from './appraisal-panel.js';
+import { mergeSavedDocs, mergeBranding } from '../shared/backup.js';
+import { SELECTION_STORAGE_KEY } from '../report/selection-lib.js';
+import { APPRAISAL_STORAGE_KEY } from '../report/appraisal-lib.js';
 
 const STORAGE_KEY = 'properties';
 const GROUP_STORAGE_KEY = 'propertyGroups';
@@ -2214,14 +2217,19 @@ function formatCurrencyShort(value) {
   return `R$${n.toFixed(0)}`;
 }
 
-function exportJson() {
+async function exportJson() {
+  const stored = await chrome.storage.local.get([SELECTION_STORAGE_KEY, APPRAISAL_STORAGE_KEY, BRANDING_KEY]);
   const payload = {
     exportedAt: new Date().toISOString(),
     extension: 'Radar de Imóveis',
-    version: 5,
+    version: 6,
     groupCatalog: state.groupCatalog,
     items: state.items,
-    photos: state.photos
+    photos: state.photos,
+    // v6: seleções, avaliações salvas e marca também vão no backup
+    selections: Array.isArray(stored[SELECTION_STORAGE_KEY]) ? stored[SELECTION_STORAGE_KEY] : [],
+    appraisals: Array.isArray(stored[APPRAISAL_STORAGE_KEY]) ? stored[APPRAISAL_STORAGE_KEY] : [],
+    branding: stored[BRANDING_KEY] || null,
   };
 
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -2284,14 +2292,21 @@ async function importJson(event) {
     const importedItems = Array.isArray(parsed.items) ? parsed.items.map(normalizeItem) : [];
     const importedCatalog = Array.isArray(parsed.groupCatalog) ? parsed.groupCatalog : [];
 
-    if (!importedItems.length) {
+    const importedSelections = Array.isArray(parsed.selections) ? parsed.selections : [];
+    const importedAppraisals = Array.isArray(parsed.appraisals) ? parsed.appraisals : [];
+
+    if (!importedItems.length && !importedSelections.length && !importedAppraisals.length) {
       showToast('O JSON não contém itens válidos.', 'error');
       return;
     }
 
+    const extras = [
+      importedSelections.length ? `${importedSelections.length} seleção(ões)` : '',
+      importedAppraisals.length ? `${importedAppraisals.length} avaliação(ões)` : '',
+    ].filter(Boolean).join(' e ');
     const confirmed = await confirmDialog({
       title: 'Importar backup',
-      message: `Importar ${importedItems.length} itens e mesclar com a base atual? Imóveis com o mesmo link serão atualizados (sem zerar os dias) e os novos serão adicionados. Nada da base atual é apagado.`,
+      message: `Importar ${importedItems.length} imóveis${extras ? ` e ${extras}` : ''} e mesclar com a base atual? Imóveis com o mesmo link serão atualizados (sem zerar os dias) e os novos serão adicionados. Nada da base atual é apagado.`,
       confirmText: 'Importar e mesclar'
     });
     if (!confirmed) return;
@@ -2336,9 +2351,31 @@ async function importJson(event) {
       await chrome.storage.local.set({ [PHOTO_STORAGE_KEY]: state.photos });
     }
     await persistItems();
+
+    // Seleções, avaliações e marca (backups v6). Os ids de imóveis que
+    // casaram com outro id na base são traduzidos por photoIdMap.
+    const stored = await chrome.storage.local.get([SELECTION_STORAGE_KEY, APPRAISAL_STORAGE_KEY, BRANDING_KEY]);
+    const sel = mergeSavedDocs(stored[SELECTION_STORAGE_KEY], importedSelections, photoIdMap);
+    const apr = mergeSavedDocs(stored[APPRAISAL_STORAGE_KEY], importedAppraisals, photoIdMap);
+    const brand = mergeBranding(stored[BRANDING_KEY], parsed.branding);
+    const extraWrites = {};
+    if (sel.added || sel.updated) extraWrites[SELECTION_STORAGE_KEY] = sel.docs;
+    if (apr.added || apr.updated) extraWrites[APPRAISAL_STORAGE_KEY] = apr.docs;
+    if (brand) extraWrites[BRANDING_KEY] = brand;
+    if (Object.keys(extraWrites).length) {
+      await chrome.storage.local.set(extraWrites);
+      await selectionPanel.reload();
+      await appraisalPanel.reload();
+    }
+
     resetPagination();
     render();
-    showToast(`Importação concluída: ${added} novo(s), ${updated} atualizado(s).`, 'success');
+    const extraMsg = [
+      sel.added + sel.updated ? `${sel.added + sel.updated} seleção(ões)` : '',
+      apr.added + apr.updated ? `${apr.added + apr.updated} avaliação(ões)` : '',
+      brand ? 'marca' : '',
+    ].filter(Boolean).join(', ');
+    showToast(`Importação concluída: ${added} novo(s), ${updated} atualizado(s)${extraMsg ? ` · ${extraMsg}` : ''}.`, 'success');
   } catch (error) {
     console.error(error);
     showToast('Falha ao importar JSON.', 'error');
@@ -3254,8 +3291,38 @@ function renderAdminPage() {
             <button class="admin-mode__btn${status.mode === mode ? ' is-active' : ''}" data-uid="${esc(user.uid)}"
                     data-mode="${mode}" title="${title}" aria-pressed="${status.mode === mode}">${label}</button>`).join('')}
         </div>
+        ${user.uid !== authState.uid && user.role !== 'admin'
+          ? `<button class="admin-plan-btn admin-plan-btn--danger admin-delete-btn" data-uid="${esc(user.uid)}" title="Excluir o usuário e liberar o CPF dele">Excluir</button>`
+          : ''}
       </div>
     `;
+
+    card.querySelector('.admin-delete-btn')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const u = adminState.allUsers.find((x) => x.uid === btn.dataset.uid);
+      if (!u) return;
+      const paying = u.mpStatus === 'authorized';
+      const ok = await confirmDialog({
+        title: 'Excluir usuário',
+        message: `Excluir ${u.email || u.displayName || u.uid}?\n\n`
+          + `• O perfil é apagado (plano, créditos e histórico de pagamento).\n`
+          + `• ${u.cpfLast2 ? `O CPF ${maskedCpf(u.cpfLast2)} fica livre para outra conta.` : 'Esta conta não tem CPF vinculado.'}\n`
+          + `• Os laudos já emitidos continuam verificáveis.\n`
+          + (paying ? `\n⚠ Assinatura ativa no Mercado Pago: cancele lá também, senão a cobrança continua.` : ''),
+        confirmText: 'Excluir',
+      });
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        const r = await adminDeleteUser(u.uid, await freshIdToken());
+        adminState.allUsers = adminState.allUsers.filter((x) => x.uid !== u.uid);
+        filterAndRenderAdmin(document.getElementById('admin-search').value.trim().toLowerCase());
+        showToast(`${u.email || u.displayName} excluído${r.cpfReleased ? ' · CPF liberado' : ''}.`, 'success');
+      } catch (err) {
+        btn.disabled = false;
+        showToast(`Erro: ${err.message}`, 'error');
+      }
+    });
 
     card.querySelector('.admin-trial-btn')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;

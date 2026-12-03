@@ -384,6 +384,41 @@ export async function adminSetTrialLimit(targetUid, trialLimit, idToken) {
   return { ok: true };
 }
 
+/** Escritas do commit de exclusão de usuário (exportado para o teste das regras). */
+export function buildDeleteUserWrites(targetUid, cpfHash = '', root = DOCS_ROOT) {
+  const writes = [];
+  if (cpfHash) writes.push({ delete: `${root}/cpf_index/${cpfHash}` });
+  writes.push({ delete: `${root}/users/${targetUid}`, currentDocument: { exists: true } });
+  return writes;
+}
+
+/**
+ * Exclui um usuário (somente admin): apaga users/{uid} e libera o CPF
+ * dele (cpf_index/{hash}) no mesmo commit, para o CPF poder ser usado
+ * em outra conta. Os laudos já emitidos (reports/) ficam: quem recebeu
+ * o PDF continua conseguindo verificar o número.
+ * A conta Google no Firebase Authentication não é apagada (isso exige o
+ * Admin SDK); se a pessoa entrar de novo, nasce um perfil Free sem CPF.
+ */
+export async function adminDeleteUser(targetUid, idToken) {
+  const res = await fetch(`${FIRESTORE}/users/${targetUid}?key=${apiKey}&mask.fieldPaths=cpfHash`, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  if (res.status === 404) return { ok: true, cpfReleased: false };
+  if (!res.ok) {
+    const e = await res.json().catch(() => ({}));
+    throw new Error(e?.error?.message || `HTTP ${res.status}`);
+  }
+  const hash = (await res.json()).fields?.cpfHash?.stringValue || '';
+  const result = await commit(buildDeleteUserWrites(targetUid, hash), idToken);
+  if (!result.ok) {
+    const err = commitError(result, 'Não foi possível excluir o usuário.');
+    if (result.status === 403) err.message = 'Sem permissão. Publique as regras novas do Firestore (firebase deploy --only firestore:rules).';
+    throw err;
+  }
+  return { ok: true, cpfReleased: Boolean(hash) };
+}
+
 // ── Free verificado (CPF) e laudos numerados ───────────────────
 //  Tudo é imposto pelas regras do Firestore (firestore.rules), sem
 //  Cloud Functions: cada operação é um commit atômico cujas escritas
@@ -530,7 +565,7 @@ export async function registerCpf(uid, { hash, last2 }, idToken) {
   return {
     ok: false,
     reason: 'cpf-in-use',
-    message: 'Este CPF já está vinculado a outra conta do Radar de Imóveis. Entre com a conta Google usada no cadastro ou fale com o suporte.',
+    message: 'CPF já cadastrado. Ele está vinculado a outra conta do Radar de Imóveis: entre com a conta Google usada no cadastro ou fale com o suporte.',
   };
 }
 

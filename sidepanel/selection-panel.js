@@ -413,5 +413,10 @@ export function createSelectionPanel(deps) {
     refreshIfOpen() {
       if (isOpen()) renderItems();
     },
+    /** Relê do storage (ex.: depois de importar um backup). Mantém o rascunho aberto. */
+    async reload() {
+      await load();
+      renderSaved();
+    },
   };
 }

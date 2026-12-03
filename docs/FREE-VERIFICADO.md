@@ -57,7 +57,8 @@ Requer **Java 11+** instalado (o emulador do Firestore roda em Java). Roda cerca
 
 - **Cortesia:** no painel Admin do side panel, botão **+1 laudo** no usuário (grava `trialLimit`).
 - **Cancelar um laudo:** no console do Firestore, em `reports/{id}`, adicionar `revoked: true` (boolean). A página de verificação passa a mostrar "Laudo cancelado".
-- **Liberar um CPF** (cliente trocou de conta Google): apagar `cpf_index/{hash}` **e** os campos `cpfHash`, `cpfLast2` e `cpfVerifiedAt` do usuário antigo. Para achar o hash, filtre `users` por `cpfHash`, ou peça o e-mail da conta antiga.
+- **Excluir usuário:** no painel Admin, botão **Excluir** no usuário. Apaga `users/{uid}` e `cpf_index/{hash}` no mesmo commit, liberando o CPF para outra conta. Os laudos emitidos ficam (continuam verificáveis). Não aparece para a sua própria conta nem para outros admins. Não apaga a conta no Firebase Authentication: se a pessoa entrar de novo, nasce um perfil Free sem CPF. Se houver assinatura ativa, cancele também no Mercado Pago.
+- **Liberar um CPF à mão** (cliente trocou de conta Google): apagar `cpf_index/{hash}` **e** os campos `cpfHash`, `cpfLast2` e `cpfVerifiedAt` do usuário antigo. Para achar o hash, filtre `users` por `cpfHash`, ou peça o e-mail da conta antiga.
 - **Pedido LGPD de exclusão:** a mesma operação acima, mais a exclusão dos `reports` da conta, se o titular pedir.
 
 ## Chrome Web Store: aba de privacidade

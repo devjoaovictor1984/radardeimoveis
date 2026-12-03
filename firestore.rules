@@ -98,7 +98,11 @@ service cloud.firestore {
                     || (isOwner(userId) && isCpfRegistration(userId))
                     || (isOwner(userId) && isTrialConsumption(userId));
 
-      allow delete: if false;
+      // Excluir usuário: só admin, nunca a própria conta, e nunca outro
+      // admin (evita um admin trancar o outro para fora do painel).
+      allow delete: if isAdmin()
+                    && userId != request.auth.uid
+                    && resource.data.get('role', '') != 'admin';
     }
 
     // ── cpf_index/{sha256(cpf)} → { uid } ─────────────────────────

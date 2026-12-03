@@ -2138,7 +2138,14 @@ a.icon-btn.open-link:hover {
   border-color: rgba(245, 158, 11, 0.5);
   color: var(--warning);
 }
+.admin-plan-btn--danger {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+}
+.admin-plan-btn--danger:hover { background: rgba(239, 68, 68, 0.22); }
 .admin-plan-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+#confirm-modal-msg { white-space: pre-line; }
 .admin-role-badge {
   font-size: 9px;
   padding: 2px 5px;
@@ -2394,6 +2401,16 @@ a.icon-btn.open-link:hover {
 /* ── Portais compatíveis (acima do título) ───────────────── */
 .app-header { flex-wrap: wrap; }
 .app-header__brand { display: grid; gap: 6px; min-width: 0; }
+.howto-link {
+  justify-self: start;
+  margin-top: -3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-2);
+  text-decoration: none;
+  border-bottom: 1px dashed rgba(255, 177, 92, 0.45);
+}
+.howto-link:hover { color: var(--accent); border-bottom-style: solid; }
 .portal-strip {
   display: flex;
   flex-wrap: wrap;

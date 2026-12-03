@@ -9,7 +9,7 @@
  * (buildRegisterCpfWrites / buildIssueReportWrites de firebase/api.js).
  */
 import assert from 'node:assert/strict';
-import { buildRegisterCpfWrites, buildIssueReportWrites, toFields } from '../firebase/api.js';
+import { buildRegisterCpfWrites, buildIssueReportWrites, buildDeleteUserWrites, toFields } from '../firebase/api.js';
 import { cpfHash, newReportId } from '../shared/trial.js';
 
 const PROJECT = process.env.GCLOUD_PROJECT || 'demo-radar';
@@ -111,5 +111,19 @@ await test('qualquer pessoa verifica um laudo pelo número', async () => ok(awai
 await test('ninguém lista os laudos', async () => denied(await call('GET', '/reports', 'alice')));
 await test('dono não altera o laudo depois de emitido', async () => denied(await call(
   'PATCH', `/reports/${firstId}?updateMask.fieldPaths=value`, 'alice', { fields: toFields({ value: 1 }) })));
+
+console.log('excluir usuário (admin)');
+await createUser('carol');
+await patchUser('carol', 'owner', { role: 'admin' });
+await createUser('dave');
+await commit('dave', buildRegisterCpfWrites('dave', { hash: CPF_B, last2: '35' }, ROOT));
+await test('usuário comum não exclui ninguém', async () => denied(await commit('bob', buildDeleteUserWrites('dave', CPF_B, ROOT))));
+await test('usuário não exclui a si mesmo', async () => denied(await commit('dave', buildDeleteUserWrites('dave', CPF_B, ROOT))));
+await test('admin não exclui a própria conta', async () => denied(await commit('carol', buildDeleteUserWrites('carol', '', ROOT))));
+await test('admin exclui usuário e libera o CPF', async () => ok(await commit('carol', buildDeleteUserWrites('dave', CPF_B, ROOT))));
+await test('CPF liberado vale para outra conta', async () => ok(await commit('bob', buildRegisterCpfWrites('bob', { hash: CPF_B, last2: '35' }, ROOT))));
+await createUser('erin');
+await patchUser('erin', 'owner', { role: 'admin' });
+await test('admin não exclui outro admin', async () => denied(await commit('carol', buildDeleteUserWrites('erin', '', ROOT))));
 
 console.log(`\n${passed} cenários ok${process.exitCode ? ' — HÁ FALHAS' : ''}`);

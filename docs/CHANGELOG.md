@@ -1,3 +1,11 @@
+## 2026-12-03 — v1.7.1 · Excluir usuário, backup completo e guia de uso
+- **admin: botão Excluir** no usuário — apaga `users/{uid}` e libera o CPF (`cpf_index/{hash}`) no mesmo commit; laudos emitidos continuam verificáveis; não aparece para a própria conta nem para outros admins (regras do Firestore impõem o mesmo); avisa se há assinatura ativa no Mercado Pago
+- regras: `allow delete` em `users` só para admin, nunca a própria conta nem outro admin (**publicado em 2026-12-03**)
+- mensagem ao vincular CPF de outra conta: **"CPF já cadastrado."**
+- **backup JSON completo (v6)**: além de imóveis, conjuntos e fotos, leva **Seleções salvas, Avaliações salvas e a marca**; a importação mescla (nada é apagado, o mesmo documento fica com o `updatedAt` mais recente, ids de imóveis traduzidos quando casam por link) e a marca só entra se o navegador ainda não tiver uma (`shared/backup.js`)
+- link **"Como usar esta ferramenta ↗"** abaixo do nome no painel → guia interativo `https://radar-de-imoveis.web.app/como-usar/` (`public/como-usar/index.html`, no Hosting): objetivo, quando usar, passo a passo, como preencher, dicas e Free × Premium de cada ferramenta, mais a seção de dados e backup
+- testes: 292 → 303 (`tests/backup.test.js`); `tests-rules` ganhou os cenários de exclusão (requer Java)
+
 ## 2026-12-02 — v1.7.0 · Free verificado (CPF) e laudos numerados
 - **Free verificado**: login Google + CPF válido e único libera **3 laudos de avaliação completos** (todos os comparáveis, PDF com marca d'água "Versão gratuita"); 1 CPF = 1 conta
 - crédito guardado no Firestore e imposto pelas **regras do Firestore** (sem Cloud Functions): desinstalar/reinstalar não devolve crédito; contador só sobe +1 junto com a criação do laudo
