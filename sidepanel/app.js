@@ -1,6 +1,6 @@
-import { signInWithGoogle, signOut as firebaseSignOut, fetchUserPlan, fetchUserRole, fetchUserProfile, ensureUserDocument, adminListUsers, adminSetPlanMode, adminSetTrialLimit, adminDeleteUser, refreshIdToken, claimPlan, createSubscriptionCheckout, registerCpf, issueReport } from '../firebase/api.js';
+import { signInWithGoogle, signOut as firebaseSignOut, fetchUserPlan, fetchUserRole, fetchUserProfile, ensureUserDocument, adminListUsers, adminSetPlanMode, adminSetTrialLimit, adminDeleteUser, adminGetReport, adminSetReportRevoked, isReportRevoked, refreshIdToken, claimPlan, createSubscriptionCheckout, registerCpf, issueReport } from '../firebase/api.js';
 import { describePlan } from '../shared/plan-status.js';
-import { cleanCpf, cpfHash, formatCpfInput, isValidCpf, maskedCpf, trialStatus } from '../shared/trial.js';
+import { cleanCpf, cpfHash, formatCpfInput, isValidCpf, maskedCpf, normalizeReportId, trialStatus } from '../shared/trial.js';
 import { PLAN_LIMITS, MERCADO_PAGO_FALLBACK_URL } from '../firebase/config.js';
 import {
   normalizeProperty, matchesFilters, hasActiveFilters, EMPTY_FILTERS, PROPERTY_TYPE_LABELS,
@@ -229,6 +229,7 @@ const appraisalPanel = createAppraisalPanel({
   getTrial: () => currentTrialStatus(),
   onVerifyCpf: () => openCpfModal(),
   issueReport: (args) => issueAppraisalReport(args),
+  isReportRevoked: (reportId) => isReportRevoked(reportId),
   onOpen: () => closeAllPanels(),
   onUpgrade: () => openUpgradePage(),
   saveArea: async (id, area) => {
@@ -3197,6 +3198,96 @@ function bindAdminEvents() {
   document.getElementById('admin-next')?.addEventListener('click', () => {
     const totalPages = Math.ceil(adminState.filtered.length / adminState.pageSize);
     if (adminState.page < totalPages) { adminState.page++; renderAdminPage(); }
+  });
+  document.getElementById('admin-report-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    searchAdminReport();
+  });
+}
+
+// ── Laudos: conferir, cancelar, reativar ─────────────────────
+async function searchAdminReport() {
+  const input = document.getElementById('admin-report-id');
+  const out = document.getElementById('admin-report-result');
+  const id = normalizeReportId(input.value);
+  if (!id) {
+    out.innerHTML = '<p class="admin-loading">Número inválido. O formato é RI-XXXX-XXXX.</p>';
+    return;
+  }
+  input.value = id;
+  out.innerHTML = '<p class="admin-loading">Buscando…</p>';
+  try {
+    const report = await adminGetReport(id, await freshIdToken());
+    renderAdminReport(id, report);
+  } catch (err) {
+    out.innerHTML = `<p class="admin-loading">Erro: ${esc(err.message)}</p>`;
+  }
+}
+
+function renderAdminReport(id, r) {
+  const out = document.getElementById('admin-report-result');
+  if (!r) {
+    out.innerHTML = `<p class="admin-loading">Laudo ${esc(id)} não encontrado: este número não foi emitido.</p>`;
+    return;
+  }
+  const fmtDate = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '—');
+  const owner = adminState.allUsers.find((u) => u.uid === r.uid);
+  const place = [r.neighborhood, r.city].filter(Boolean).join(', ');
+  const value = r.value ? r.value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }) : '—';
+  const broker = [r.brokerName, r.brokerCreci ? `CRECI ${r.brokerCreci}` : ''].filter(Boolean).join(' · ') || '—';
+  const reason = r.note?.reason ? `<div class="admin-user-card__date">Motivo: ${esc(r.note.reason)}</div>` : '';
+  out.innerHTML = `
+    <div class="admin-user-card admin-report-card${r.revoked ? ' is-revoked' : ''}">
+      <div class="admin-user-card__info">
+        <div class="admin-user-card__name">${esc(r.reportId)}
+          <span class="admin-report-badge admin-report-badge--${r.revoked ? 'bad' : 'ok'}">${r.revoked ? 'CANCELADO' : 'VÁLIDO'}</span>
+        </div>
+        <div class="admin-user-card__email">${esc(r.title || '—')}${place ? ` · ${esc(place)}` : ''}${r.area ? ` · ${r.area} m²` : ''}</div>
+        <div class="admin-user-card__date">Valor: ${value} · ${r.kind === 'trial' ? 'Plano gratuito' : 'Premium'}</div>
+        <div class="admin-user-card__date">Profissional: ${esc(broker)}</div>
+        <div class="admin-user-card__date">Conta: ${esc(owner?.email || r.uid || '—')}</div>
+        <div class="admin-user-card__date">Emitido: ${fmtDate(r.issuedAt)}${r.revoked ? ` · Cancelado: ${fmtDate(r.revokedAt)}` : ''}</div>
+        ${reason}
+      </div>
+      <div class="admin-report-actions">
+        ${r.revoked ? '' : '<input type="text" id="admin-report-reason" class="admin-search" maxlength="500" placeholder="Motivo (opcional, só você vê)" />'}
+        <button class="admin-plan-btn ${r.revoked ? 'admin-plan-btn--free' : 'admin-plan-btn--danger'}" id="admin-report-toggle" type="button">
+          ${r.revoked ? 'Reativar laudo' : 'Cancelar laudo'}
+        </button>
+      </div>
+    </div>`;
+
+  document.getElementById('admin-report-toggle').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const revoke = !r.revoked;
+    const reasonText = document.getElementById('admin-report-reason')?.value.trim() || '';
+    const ok = await confirmDialog(revoke
+      ? {
+        title: 'Cancelar laudo',
+        message: `Cancelar o laudo ${r.reportId}?\n\n`
+          + '• Quem ler o QR verá "Laudo cancelado: não deve ser considerado".\n'
+          + '• Nada é apagado e você pode reativar depois.\n'
+          + (r.kind === 'trial' ? '• O crédito gratuito usado não volta para a conta.\n' : ''),
+        confirmText: 'Cancelar laudo',
+        cancelText: 'Voltar',
+      }
+      : {
+        title: 'Reativar laudo',
+        message: `Reativar o laudo ${r.reportId}?\n\nA verificação volta a mostrar "Laudo autêntico".`,
+        confirmText: 'Reativar',
+        cancelText: 'Voltar',
+        tone: 'primary',
+      });
+    if (!ok) return;
+    btn.disabled = true;
+    try {
+      await adminSetReportRevoked(r.reportId, revoke, { reason: reasonText, adminUid: authState.uid }, await freshIdToken());
+      showToast(`Laudo ${r.reportId} ${revoke ? 'cancelado' : 'reativado'}.`, 'success');
+      renderAdminReport(r.reportId, await adminGetReport(r.reportId, await freshIdToken()));
+    } catch (err) {
+      btn.disabled = false;
+      showToast(`Erro: ${err.message}`, 'error');
+    }
   });
 }
 

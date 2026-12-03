@@ -161,8 +161,17 @@ service cloud.firestore {
       allow create: if isSignedIn()
                     && isValidReport(reportId)
                     && (isPremiumIssue() || isTrialIssue(reportId));
-      // Admin pode revogar (revoked: true) ou apagar um laudo.
-      allow update, delete: if isAdmin();
+      // Admin pode cancelar/reativar (só revoked e revokedAt) ou apagar um laudo.
+      allow update: if isAdmin()
+                    && request.resource.data.diff(resource.data).affectedKeys()
+                         .hasOnly(['revoked', 'revokedAt'])
+                    && request.resource.data.revoked is bool;
+      allow delete: if isAdmin();
+    }
+
+    // Motivo do cancelamento: privado do admin (reports/ é leitura pública).
+    match /report_notes/{reportId} {
+      allow read, write: if isAdmin();
     }
 
     // Coleções internas do backend — nenhum acesso pelo cliente.

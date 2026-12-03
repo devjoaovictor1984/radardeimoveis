@@ -1,3 +1,11 @@
+## Próxima — v1.7.2 · Cancelar laudo (não publicada)
+- **admin: "Laudos emitidos"** — busca pelo número (RI-XXXX-XXXX) e mostra imóvel, valor, profissional, conta, plano e data; botão **Cancelar laudo** (motivo opcional) e **Reativar laudo**
+- cancelar não apaga: `reports/{id}.revoked = true` + `revokedAt`; a verificação pública (`/v/`) mostra "Laudo cancelado" com a data; reativar volta a "Laudo autêntico" e remove `revokedAt`
+- o motivo fica em `report_notes/{id}`, só admin lê (o laudo em `reports/` é público); crédito gratuito usado não volta
+- extensão: ao gerar de novo um laudo cujo número foi cancelado, emite um número novo em vez de reaproveitar o cancelado
+- regras: update de `reports` pelo admin só em `revoked`/`revokedAt`; nova coleção `report_notes` (**precisa publicar**: `firebase deploy --only firestore:rules`)
+- `tests-rules`: 45 cenários no emulador (inclui exclusão de usuário e cancelamento), todos ok
+
 ## 2026-12-03 — v1.7.1 · Excluir usuário, backup completo e guia de uso
 - **admin: botão Excluir** no usuário — apaga `users/{uid}` e libera o CPF (`cpf_index/{hash}`) no mesmo commit; laudos emitidos continuam verificáveis; não aparece para a própria conta nem para outros admins (regras do Firestore impõem o mesmo); avisa se há assinatura ativa no Mercado Pago
 - regras: `allow delete` em `users` só para admin, nunca a própria conta nem outro admin (**publicado em 2026-12-03**)

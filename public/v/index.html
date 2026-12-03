@@ -140,7 +140,9 @@
       ['Edição', field(f, 'kind') === 'trial' ? 'Plano gratuito' : 'Premium'],
     ];
     if (revoked) {
-      show(`⚠ Laudo ${id} cancelado`, 'bad', rows, 'Este laudo foi cancelado e não deve ser considerado.');
+      const revokedAt = field(f, 'revokedAt');
+      if (revokedAt) rows.splice(2, 0, ['Cancelado em', new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long', timeStyle: 'short' }).format(new Date(revokedAt))]);
+      show(`⚠ Laudo ${id} cancelado`, 'bad', rows, 'Este laudo foi cancelado e não deve ser considerado. Peça ao profissional que o emitiu a versão atualizada.');
       return;
     }
     show(`✓ Laudo autêntico`, 'ok', rows,

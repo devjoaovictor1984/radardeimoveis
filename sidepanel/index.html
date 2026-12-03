@@ -543,6 +543,16 @@
           <button class="ghost-btn" id="close-admin" type="button">Fechar</button>
         </div>
 
+        <div class="admin-reports">
+          <h3 class="admin-reports__title">Laudos emitidos</h3>
+          <p class="section-note">Digite o número impresso no laudo para conferir, cancelar ou reativar.</p>
+          <form class="admin-toolbar" id="admin-report-form" autocomplete="off">
+            <input type="text" id="admin-report-id" class="admin-search" placeholder="RI-XXXX-XXXX" maxlength="20" />
+            <button class="ghost-btn" id="admin-report-search" type="submit">Buscar</button>
+          </form>
+          <div id="admin-report-result"></div>
+        </div>
+
         <div class="admin-toolbar">
           <input type="text" id="admin-search" class="admin-search" placeholder="Buscar por e-mail ou nome…" />
           <span id="admin-total" class="admin-total">—</span>

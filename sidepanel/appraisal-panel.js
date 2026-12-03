@@ -745,6 +745,14 @@ export function createAppraisalPanel(deps) {
 
   async function generateInner(btn) {
     if (!(await save({ silent: true }))) return;
+    // Número já emitido mas cancelado pelo admin: não reaproveita (sairia
+    // um PDF que a verificação mostra como cancelado). Emite um novo.
+    if (draft.issued?.reportId && issuedMatches(draft.issued, draft.subject)
+        && deps.isReportRevoked && await deps.isReportRevoked(draft.issued.reportId)) {
+      deps.showToast(`O laudo ${draft.issued.reportId} foi cancelado. Será emitido um novo número.`, 'info');
+      draft.issued = null;
+      await save({ silent: true });
+    }
     let a = access();
     let issued = issuedMatches(draft.issued, draft.subject) ? draft.issued : null;
 

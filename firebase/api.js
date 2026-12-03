@@ -419,6 +419,103 @@ export async function adminDeleteUser(targetUid, idToken) {
   return { ok: true, cpfReleased: Boolean(hash) };
 }
 
+// ── Cancelar laudo (somente admin) ─────────────────────────────
+//  Cancelar não apaga: marca reports/{id}.revoked = true e a página
+//  pública de verificação passa a mostrar "Laudo cancelado". O motivo
+//  fica em report_notes/{id}, que só o admin lê (reports/ é público).
+
+function reportFromDoc(doc) {
+  const f = doc?.fields || {};
+  const str = (k) => f[k]?.stringValue || '';
+  const num = (k) => Number(f[k]?.integerValue ?? f[k]?.doubleValue ?? 0) || 0;
+  return {
+    reportId: String(doc?.name || '').split('/').pop(),
+    uid: str('uid'),
+    kind: str('kind'),
+    title: str('title'),
+    propertyType: str('propertyType'),
+    neighborhood: str('neighborhood'),
+    city: str('city'),
+    area: num('area'),
+    value: num('value'),
+    brokerName: str('brokerName'),
+    brokerCreci: str('brokerCreci'),
+    issuedAt: f.issuedAt?.timestampValue || '',
+    revoked: f.revoked?.booleanValue === true,
+    revokedAt: f.revokedAt?.timestampValue || '',
+  };
+}
+
+/** Escritas do commit de cancelar/reativar laudo (exportado para o teste das regras). */
+export function buildRevokeReportWrites(reportId, { revoked, reason = '', adminUid = '' }, root = DOCS_ROOT) {
+  const report = {
+    update: { name: `${root}/reports/${reportId}`, fields: { revoked: { booleanValue: Boolean(revoked) } } },
+    // Reativar remove revokedAt (campo na máscara e ausente no documento = apagado).
+    updateMask: { fieldPaths: ['revoked', 'revokedAt'] },
+    currentDocument: { exists: true },
+  };
+  if (revoked) report.updateTransforms = [{ fieldPath: 'revokedAt', setToServerValue: 'REQUEST_TIME' }];
+  const note = {
+    update: {
+      name: `${root}/report_notes/${reportId}`,
+      fields: toFields({ action: revoked ? 'revoked' : 'restored', reason: String(reason).trim().slice(0, 500), by: adminUid }),
+    },
+    updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+  };
+  return [report, note];
+}
+
+/**
+ * Busca um laudo pelo número (somente admin, para mostrar o motivo).
+ * Retorna null se o número não existe.
+ */
+export async function adminGetReport(reportId, idToken) {
+  const headers = { Authorization: `Bearer ${idToken}` };
+  const id = encodeURIComponent(reportId);
+  const [res, noteRes] = await Promise.all([
+    fetch(`${FIRESTORE}/reports/${id}?key=${apiKey}`, { headers }),
+    fetch(`${FIRESTORE}/report_notes/${id}?key=${apiKey}`, { headers }).catch(() => null),
+  ]);
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    const e = await res.json().catch(() => ({}));
+    throw new Error(e?.error?.message || `HTTP ${res.status}`);
+  }
+  const report = reportFromDoc(await res.json());
+  if (noteRes?.ok) {
+    const nf = (await noteRes.json()).fields || {};
+    report.note = { action: nf.action?.stringValue || '', reason: nf.reason?.stringValue || '', updatedAt: nf.updatedAt?.timestampValue || '' };
+  }
+  return report;
+}
+
+/** Cancela (revoked=true) ou reativa um laudo. Somente admin. */
+export async function adminSetReportRevoked(reportId, revoked, { reason = '', adminUid = '' } = {}, idToken) {
+  const result = await commit(buildRevokeReportWrites(reportId, { revoked, reason, adminUid }), idToken);
+  if (!result.ok) {
+    const err = commitError(result, revoked ? 'Não foi possível cancelar o laudo.' : 'Não foi possível reativar o laudo.');
+    if (result.status === 403) err.message = 'Sem permissão. Publique as regras novas do Firestore (firebase deploy --only firestore:rules).';
+    if (result.status === 404) err.message = 'Laudo não encontrado.';
+    throw err;
+  }
+  return { ok: true };
+}
+
+/**
+ * Consulta pública (sem login): o laudo foi cancelado? Usado antes de
+ * reaproveitar um número já emitido. Em erro de rede responde false
+ * para não travar a emissão.
+ */
+export async function isReportRevoked(reportId) {
+  try {
+    const res = await fetch(`${FIRESTORE}/reports/${encodeURIComponent(reportId)}?key=${apiKey}&mask.fieldPaths=revoked`);
+    if (!res.ok) return false;
+    return (await res.json()).fields?.revoked?.booleanValue === true;
+  } catch {
+    return false;
+  }
+}
+
 // ── Free verificado (CPF) e laudos numerados ───────────────────
 //  Tudo é imposto pelas regras do Firestore (firestore.rules), sem
 //  Cloud Functions: cada operação é um commit atômico cujas escritas

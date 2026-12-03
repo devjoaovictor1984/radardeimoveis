@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Radar de Imóveis",
   "description": "Capture anúncios, registre imóveis vendidos e avalie com base no que os compradores realmente pagaram.",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0W7NNdriWI7kxXxS6KvNkI/PIDrNr80ig7dBpzXbEtYDOgEzNIwKP7M03+jYF+uudo//7EyK7sDu1RGtOU5MH7yxkyZlG7cpwSOd0GiXmhOam0HfQfDLPVPIV9ClVYMEVCR0Oc0/DFoGyN1Pu03eWWGEIGDHao8J5uIMVSaOIvPVG68ket7yESuX+AGbcTnqumuXwx5qTqU2cDt4QHMlt+H2OsVM8aCRi9/pAqknb4ZFesEzmPqp7JP1MOUsY4gbHOoQjVcr5wskFtuYzTmrDJwBAw53ZDdaAiDNEUDw/QVtksgf/iZb5rRNuVTNfPyWT1Gya61CRb6lvBqvP0fLfQIDAQAB",
   "minimum_chrome_version": "116",
   "permissions": [

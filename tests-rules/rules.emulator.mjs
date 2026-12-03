@@ -9,7 +9,7 @@
  * (buildRegisterCpfWrites / buildIssueReportWrites de firebase/api.js).
  */
 import assert from 'node:assert/strict';
-import { buildRegisterCpfWrites, buildIssueReportWrites, buildDeleteUserWrites, toFields } from '../firebase/api.js';
+import { buildRegisterCpfWrites, buildIssueReportWrites, buildDeleteUserWrites, buildRevokeReportWrites, toFields } from '../firebase/api.js';
 import { cpfHash, newReportId } from '../shared/trial.js';
 
 const PROJECT = process.env.GCLOUD_PROJECT || 'demo-radar';
@@ -125,5 +125,30 @@ await test('CPF liberado vale para outra conta', async () => ok(await commit('bo
 await createUser('erin');
 await patchUser('erin', 'owner', { role: 'admin' });
 await test('admin não exclui outro admin', async () => denied(await commit('carol', buildDeleteUserWrites('erin', '', ROOT))));
+
+console.log('cancelar laudo (admin)');
+await test('dono não cancela o próprio laudo', async () => denied(await commit('alice', buildRevokeReportWrites(firstId, { revoked: true }, ROOT))));
+await test('usuário não lê o motivo do cancelamento', async () => denied(await call('GET', `/report_notes/${firstId}`, 'alice')));
+await test('admin cancela o laudo com motivo', async () => ok(await commit('carol', buildRevokeReportWrites(firstId, { revoked: true, reason: 'área errada', adminUid: 'carol' }, ROOT))));
+await test('verificação pública vê o cancelamento', async () => {
+  const r = await call('GET', `/reports/${firstId}`, null);
+  ok(r);
+  assert.equal(r.body.fields.revoked.booleanValue, true);
+  assert.ok(r.body.fields.revokedAt?.timestampValue, 'sem revokedAt');
+  assert.ok(!r.body.fields.reason, 'motivo vazou para o laudo público');
+});
+await test('admin lê o motivo', async () => ok(await call('GET', `/report_notes/${firstId}`, 'carol')));
+await test('admin não altera o valor do laudo', async () => denied(await call(
+  'PATCH', `/reports/${firstId}?updateMask.fieldPaths=value`, 'carol', { fields: toFields({ value: 1 }) })));
+await test('admin reativa o laudo', async () => {
+  ok(await commit('carol', buildRevokeReportWrites(firstId, { revoked: false, adminUid: 'carol' }, ROOT)));
+  const r = await call('GET', `/reports/${firstId}`, null);
+  assert.equal(r.body.fields.revoked.booleanValue, false);
+  assert.ok(!r.body.fields.revokedAt, 'revokedAt deveria sair ao reativar');
+});
+await test('cancelar número inexistente é recusado', async () => {
+  const r = await commit('carol', buildRevokeReportWrites('RI-2222-2222', { revoked: true }, ROOT));
+  assert.ok(r.status !== 200, `esperava recusa, veio ${r.status}`);
+});
 
 console.log(`\n${passed} cenários ok${process.exitCode ? ' — HÁ FALHAS' : ''}`);
