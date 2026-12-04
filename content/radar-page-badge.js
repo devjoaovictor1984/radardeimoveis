@@ -315,17 +315,39 @@
   }
 
   // ── Responde ao bot de verificação automática ─────────────────
+  const fold = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+  // Frases que os portais usam quando o anúncio saiu do ar. Procuradas só no
+  // título e nos cabeçalhos/avisos da página (não no corpo inteiro, onde
+  // menus e outros anúncios poderiam ter as mesmas palavras).
+  const REMOVED_PHRASES = [
+    'nao encontrad', 'not found', 'pagina nao existe',
+    'nao esta mais disponivel', 'nao estao mais disponiveis',
+    'anuncio removido', 'anuncio foi removido', 'anuncio expirado', 'anuncio expirou',
+    'anuncio desativado', 'anuncio encerrado', 'anuncio inativo',
+    'imovel indisponivel', 'imovel ja foi vendido', 'imovel foi vendido',
+  ];
+
   function isPageRemoved() {
-    const title = document.title.toLowerCase();
-    if (title.includes('não encontrad') || title.includes('not found') || /\b404\b/.test(title)) return true;
-    if (document.querySelector('[class*="notFound"],[class*="not-found"],[class*="errorPage"],[class*="error-page"]')) return true;
-    return false;
+    const title = fold(document.title);
+    if (/\b404\b/.test(title)) return true;
+    if (document.querySelector('[class*="notFound"],[class*="not-found"],[class*="errorPage"],[class*="error-page"],[class*="adUnavailable"],[class*="ad-unavailable"],[class*="listing-unavailable"]')) return true;
+    const texts = [title, ...[...document.querySelectorAll('h1, h2, [role="alert"], [class*="unavailable" i], [class*="expired" i]')]
+      .slice(0, 20).map((el) => fold(el.textContent).slice(0, 200))];
+    return texts.some((t) => REMOVED_PHRASES.some((p) => t.includes(p)));
+  }
+
+  function isBlocked() {
+    const title = fold(document.title);
+    if (/just a moment|attention required|access denied|acesso negado|captcha|verificacao de seguranca|are you a robot|robo/.test(title)) return true;
+    return Boolean(document.querySelector('#challenge-form, #cf-challenge-running, iframe[src*="captcha"], iframe[src*="challenges.cloudflare"], [class*="captcha" i]'));
   }
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type === 'RADAR_SCAN_PAGE_PRICE') {
-      const price = portal.isIndividualPage() ? (portal.getCurrentPrice() || 0) : 0;
-      sendResponse({ ok: true, price, isRemoved: isPageRemoved() });
+      const isIndividual = Boolean(portal.isIndividualPage());
+      const price = isIndividual ? (portal.getCurrentPrice() || 0) : 0;
+      sendResponse({ ok: true, price, isIndividual, isRemoved: isPageRemoved(), isBlocked: isBlocked(), url: location.href });
       return true;
     }
   });

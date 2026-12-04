@@ -1,4 +1,5 @@
 import { normalizeProperty, normalizeStoredUrl, sameComparableUrl, mergeRecapture, isSaleLocked } from './shared/property.js';
+import { classifyVerification, REMOVAL_REASON_LABELS } from './shared/verify.js';
 
 async function configureSidePanel() {
   try {
@@ -206,31 +207,74 @@ async function verifyOneItem(item) {
     await waitForTabComplete(tab.id, 20000);
     await sleep(1800); // aguarda conteúdo dinâmico
 
-    const result = await sendToTabWithRetry(tab.id, { type: 'RADAR_SCAN_PAGE_PRICE' });
+    let scan = null;
+    try {
+      scan = await sendToTabWithRetry(tab.id, { type: 'RADAR_SCAN_PAGE_PRICE' });
+    } catch { /* página sem o content script (outro domínio, erro): fica sem scan */ }
+    const finalUrl = scan?.url || (await chrome.tabs.get(tab.id).catch(() => null))?.url || '';
 
-    if (result?.isRemoved) {
-      await _applyStatusUpdate(item.id, 'removed');
+    const store = await chrome.storage.local.get(['properties']);
+    const stored = (Array.isArray(store.properties) ? store.properties : []).find((i) => i.id === item.id);
+    if (!stored) return 'error';
+
+    const result = classifyVerification({
+      originalUrl: item.url,
+      finalUrl,
+      scan,
+      prevMisses: Number(stored.verifyMisses) || 0,
+    });
+
+    if (result.outcome === 'removed') {
+      if (stored.status === 'removed') return 'unchanged'; // continua fora do ar
+      await _applyStatusUpdate(item.id, 'removed', REMOVAL_REASON_LABELS[result.reason]);
       return 'removed';
     }
-
-    if (result?.price > 0) {
-      const store = await chrome.storage.local.get(['properties']);
-      const items = Array.isArray(store.properties) ? store.properties : [];
-      const stored = items.find((i) => i.id === item.id);
-      const oldPrice = Number(stored?.priceCurrent || 0);
-      if (stored && oldPrice !== result.price) {
+    if (result.outcome === 'suspect') {
+      await _patchItem(item.id, (it) => ({ ...it, verifyMisses: (Number(it.verifyMisses) || 0) + 1 }));
+      return 'suspect';
+    }
+    if (result.outcome === 'price') {
+      const oldPrice = Number(stored.priceCurrent || 0);
+      const wasOff = stored.status === 'removed';
+      if (oldPrice !== result.price) {
         await _applyPriceUpdate(item.id, oldPrice, result.price);
         return 'updated';
       }
+      if (wasOff || Number(stored.verifyMisses)) {
+        await _patchItem(item.id, (it) => {
+          const back = it.status === 'removed' && !isSaleLocked(it);
+          const now = new Date().toISOString();
+          return {
+            ...it,
+            verifyMisses: 0,
+            ...(back ? {
+              status: 'active',
+              updatedAt: now,
+              history: [{ type: 'status_update', label: 'Anúncio voltou ao ar (verificação automática)', at: now }, ...(it.history || [])],
+            } : {}),
+          };
+        });
+        if (wasOff) return 'updated';
+      }
       return 'unchanged';
     }
-
     return 'error';
   } finally {
     if (tab) {
       try { await chrome.tabs.remove(tab.id); } catch { /* aba já fechada */ }
     }
   }
+}
+
+function _patchItem(itemId, fn) {
+  return withPropertiesLock(async () => {
+    const store = await chrome.storage.local.get(['properties']);
+    const items = Array.isArray(store.properties) ? store.properties.map(normalizeCapturedItem) : [];
+    const idx = items.findIndex((i) => i.id === itemId);
+    if (idx < 0) return;
+    items[idx] = normalizeCapturedItem(fn(items[idx]));
+    await chrome.storage.local.set({ properties: items });
+  });
 }
 
 function _applyPriceUpdate(itemId, oldPrice, newPrice) {
@@ -253,15 +297,15 @@ async function _applyPriceUpdateUnlocked(itemId, oldPrice, newPrice) {
   });
   // Imóvel vendido continua vendido: o preço novo do anúncio vira só histórico
   const status = isSaleLocked(items[idx]) ? items[idx].status : 'price_changed';
-  items[idx] = normalizeCapturedItem({ ...items[idx], priceCurrent: newPrice, price: newPrice, status, updatedAt: now, history });
+  items[idx] = normalizeCapturedItem({ ...items[idx], priceCurrent: newPrice, price: newPrice, status, verifyMisses: 0, updatedAt: now, history });
   await chrome.storage.local.set({ properties: items });
 }
 
-function _applyStatusUpdate(itemId, newStatus) {
-  return withPropertiesLock(() => _applyStatusUpdateUnlocked(itemId, newStatus));
+function _applyStatusUpdate(itemId, newStatus, reason = '') {
+  return withPropertiesLock(() => _applyStatusUpdateUnlocked(itemId, newStatus, reason));
 }
 
-async function _applyStatusUpdateUnlocked(itemId, newStatus) {
+async function _applyStatusUpdateUnlocked(itemId, newStatus, reason = '') {
   const store = await chrome.storage.local.get(['properties']);
   const items = Array.isArray(store.properties) ? store.properties.map(normalizeCapturedItem) : [];
   const idx = items.findIndex((i) => i.id === itemId);
@@ -270,8 +314,11 @@ async function _applyStatusUpdateUnlocked(itemId, newStatus) {
   if (isSaleLocked(items[idx])) return;
   const now = new Date().toISOString();
   const history = [...(items[idx].history || [])];
-  history.unshift({ type: 'status_update', label: `Status alterado para "${newStatus}" via verificação automática`, at: now });
-  items[idx] = normalizeCapturedItem({ ...items[idx], status: newStatus, updatedAt: now, history });
+  const label = newStatus === 'removed'
+    ? `Saiu do ar (verificação automática)${reason ? `: ${reason}` : ''}`
+    : `Status alterado para "${newStatus}" via verificação automática`;
+  history.unshift({ type: 'status_update', label, at: now });
+  items[idx] = normalizeCapturedItem({ ...items[idx], status: newStatus, verifyMisses: 0, updatedAt: now, history });
   await chrome.storage.local.set({ properties: items });
 }
 
@@ -290,7 +337,11 @@ async function runVerificationQueue(items, groupKey, groupTitle) {
 
     const patch = {};
     if (outcome === 'updated')   patch.updated   = (_activeJob.updated   || 0) + 1;
-    if (outcome === 'removed')   patch.removed   = (_activeJob.removed   || 0) + 1;
+    if (outcome === 'removed') {
+      patch.removed = (_activeJob.removed || 0) + 1;
+      patch.removedIds = [...(_activeJob.removedIds || []), items[i].id];
+    }
+    if (outcome === 'suspect')   patch.suspect   = (_activeJob.suspect   || 0) + 1;
     if (outcome === 'unchanged') patch.unchanged = (_activeJob.unchanged || 0) + 1;
     if (outcome === 'error')     patch.errors    = (_activeJob.errors    || 0) + 1;
     if (Object.keys(patch).length) await updateJobState(patch);
@@ -313,7 +364,8 @@ async function runVerificationQueue(items, groupKey, groupTitle) {
     const cancelled = finalJob.cancelled ? ' (cancelada)' : '';
     const parts = [];
     if (finalJob.updated)   parts.push(`${finalJob.updated} atualizado(s)`);
-    if (finalJob.removed)   parts.push(`${finalJob.removed} removido(s)`);
+    if (finalJob.removed)   parts.push(`${finalJob.removed} saíram do ar`);
+    if (finalJob.suspect)   parts.push(`${finalJob.suspect} a confirmar`);
     if (finalJob.unchanged) parts.push(`${finalJob.unchanged} sem alteração`);
     if (finalJob.errors)    parts.push(`${finalJob.errors} erro(s)`);
     chrome.notifications.create(`verify_done_${Date.now()}`, {
@@ -352,6 +404,8 @@ async function startVerification(groupKey, groupTitle, items) {
     current: 0,
     updated: 0,
     removed: 0,
+    removedIds: [],
+    suspect: 0,
     unchanged: 0,
     errors: 0,
     startedAt: new Date().toISOString(),

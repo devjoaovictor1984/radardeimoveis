@@ -187,7 +187,10 @@ describe('daysSince', () => {
   });
 
   it('retorna 0 para hoje', () => {
-    const today = new Date().toISOString().slice(0, 10);
+    // Data LOCAL (daysSince usa meia-noite local); toISOString() daria o dia
+    // seguinte à noite no Brasil, porque é UTC.
+    const d = new Date();
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     expect(daysSince(today)).toBe(0);
   });
 

@@ -1646,8 +1646,10 @@ a.icon-btn.open-link:hover {
   border-top: 2px solid rgba(129, 140, 248, 0.6);
   border-radius: var(--radius);
   padding: 16px;
-  max-width: 380px;
+  max-width: 420px;
   width: 100%;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
 }
 
 .chart-modal__header {
@@ -2945,3 +2947,79 @@ input, select, textarea { transition: border-color 0.15s, box-shadow 0.15s; }
   width: 100%;
   margin-top: 8px;
 }
+
+/* ── Gráfico do conjunto (v1.7.2) ─────────────────────────── */
+.gc-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.gc-stat { background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 7px 8px; display: flex; flex-direction: column; gap: 2px; }
+.gc-stat span { font-size: 10px; color: var(--muted); }
+.gc-stat strong { font-size: 12px; color: var(--text); font-variant-numeric: tabular-nums; }
+.gc-block { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+.gc-block h3 { font-size: 12px; margin: 0; color: var(--text); }
+.gc-block h3 small { font-weight: 400; color: var(--muted); margin-left: 4px; }
+.gc-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 10px; color: var(--muted); }
+.gc-legend__item { display: inline-flex; align-items: center; gap: 4px; }
+.gc-key { width: 9px; height: 9px; display: inline-block; flex-shrink: 0; }
+.gc-key--offer { background: #338ced; border-radius: 50%; }
+.gc-key--sold { background: #00a888; transform: rotate(45deg) scale(0.85); border-radius: 1px; }
+.gc-key--off { border: 1.5px solid #8a94a8; border-radius: 50%; }
+.gc-key--band { background: rgba(51,140,237,0.25); width: 14px; border-radius: 2px; }
+.gc-svg svg { width: 100%; height: auto; display: block; overflow: visible; }
+.gc-dot { cursor: pointer; outline: none; }
+.gc-dot:hover circle:last-child, .gc-dot:hover rect, .gc-dot:focus-visible circle:last-child, .gc-dot.is-selected circle:last-child, .gc-dot.is-selected rect { stroke: #fff; stroke-width: 2; }
+.gc-selected { display: flex; flex-direction: column; gap: 2px; font-size: 11px; padding: 7px 9px; border-radius: var(--radius-sm); background: rgba(51,140,237,0.08); border: 1px solid rgba(51,140,237,0.3); }
+.gc-selected.hidden { display: none; }
+.gc-selected span { color: var(--muted); }
+.gc-selected a { color: #7cb8f7; font-weight: 600; }
+.gc-hint, .gc-empty { font-size: 10.5px; color: var(--muted); margin: 0; line-height: 1.45; }
+.gc-movers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.gc-mover { padding: 6px 8px; border-radius: var(--radius-sm); background: rgba(255,255,255,0.03); cursor: pointer; outline: none; }
+.gc-mover:hover, .gc-mover:focus-visible, .gc-mover.is-selected { background: rgba(51,140,237,0.1); }
+.gc-mover__title { font-size: 11px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gc-mover__line { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.gc-mover__line strong { color: var(--text); }
+.gc-pct { font-weight: 700; color: var(--text); }
+.gc-days { margin-left: auto; }
+.gc-tag { font-size: 9px; padding: 1px 4px; border-radius: 3px; background: rgba(255,255,255,0.08); color: var(--muted); margin-left: 4px; }
+.gc-more summary { font-size: 10.5px; color: var(--muted); cursor: pointer; padding: 2px 0; }
+.gc-more[open] summary { margin-bottom: 4px; }
+.gc-table { width: 100%; border-collapse: collapse; font-size: 10.5px; font-variant-numeric: tabular-nums; table-layout: fixed; }
+.gc-table th, .gc-table td { text-align: left; padding: 3px 4px; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gc-table th { color: var(--muted); font-weight: 600; }
+.gc-table th:nth-child(1), .gc-table td:nth-child(1) { width: 42%; }
+
+/* ── Saíram do ar: revisão (v1.7.2) ───────────────────────── */
+.group-offmarket-btn {
+  font-size: 10px;
+  padding: 3px 8px;
+  min-height: 24px;
+  background: rgba(251, 191, 36, 0.08);
+  color: #fcd34d;
+  border: 1px solid rgba(251, 191, 36, 0.25);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-weight: 600;
+}
+.group-offmarket-btn:hover { background: rgba(251, 191, 36, 0.16); }
+.group-offmarket-btn.hidden { display: none; }
+.vs-review-btn {
+  margin-top: 8px;
+  width: 100%;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(251, 191, 36, 0.1);
+  color: #fcd34d;
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  cursor: pointer;
+}
+.vs-review-btn.hidden { display: none; }
+.om-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.om-item { padding: 8px 9px; border-radius: var(--radius-sm); background: rgba(255,255,255,0.03); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 3px; }
+.om-item__title { font-size: 11.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.om-item__meta, .om-item__reason { font-size: 10.5px; color: var(--muted); }
+.om-item__meta a { color: #7cb8f7; }
+.om-item__reason { font-style: italic; }
+.om-item__actions { display: flex; gap: 6px; margin-top: 4px; }
+.om-footer { display: flex; justify-content: flex-end; margin-top: 10px; }
+.om-footer .hidden { display: none; }

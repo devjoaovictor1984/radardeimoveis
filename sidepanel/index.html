@@ -779,7 +779,7 @@
               <select id="status">
                 <option value="active">Ativo</option>
                 <option value="price_changed">Preço alterado</option>
-                <option value="removed">Removido</option>
+                <option value="removed">Saiu do ar</option>
                 <option value="sold">Vendido (venda efetivada)</option>
                 <option value="excluded">Excluído / desconsiderado</option>
                 <option value="paused">Pausado</option>
@@ -920,6 +920,7 @@
         </div>
         <div class="vs-progress-track"><div class="vs-progress-fill" id="vs-progress-fill"></div></div>
         <div class="vs-counters" id="vs-counters"></div>
+        <button id="vs-review" class="vs-review-btn hidden" type="button"></button>
       </div>
 
       <!-- Monitoring section wrapper -->
@@ -1024,7 +1025,7 @@
           <button class="status-filter-chip is-active" data-status="" type="button">Todos</button>
           <button class="status-filter-chip" data-status="active" type="button">Ativos</button>
           <button class="status-filter-chip" data-status="price_changed" type="button">Alterado</button>
-          <button class="status-filter-chip" data-status="removed" type="button">Removido</button>
+          <button class="status-filter-chip" data-status="removed" type="button">Saiu do ar</button>
           <button class="status-filter-chip" data-status="sold" type="button">Vendido</button>
           <button class="status-filter-chip" data-status="paused" type="button">Pausado</button>
           <button class="status-filter-chip" data-status="excluded" type="button">Excluído</button>
@@ -1036,7 +1037,7 @@
           <div class="bulk-actions">
             <button class="ghost-btn bulk-status-btn" type="button" data-status="active">→ Ativo</button>
             <button class="ghost-btn bulk-status-btn" type="button" data-status="sold" title="Marca como vendido SEM valor (pendente). Registre o valor em cada card.">→ Vendido</button>
-            <button class="ghost-btn bulk-status-btn" type="button" data-status="removed">→ Removido</button>
+            <button class="ghost-btn bulk-status-btn" type="button" data-status="removed">→ Saiu do ar</button>
             <button class="ghost-btn" id="bulk-to-selection" type="button">Seleção p/ cliente</button>
             <button class="ghost-btn" id="bulk-to-appraisal" type="button">Comparáveis p/ avaliação</button>
             <button class="ghost-btn" id="bulk-csv" type="button">⬇ CSV</button>
@@ -1054,6 +1055,21 @@
           <button id="next-page-bottom" class="ghost-btn">→</button>
         </section>
 
+      </div>
+
+      <!-- Revisão: anúncios que saíram do ar -->
+      <div id="offmarket-modal" class="chart-modal hidden" role="dialog" aria-modal="true" aria-labelledby="offmarket-title">
+        <div class="chart-modal__box">
+          <div class="chart-modal__header">
+            <h2 id="offmarket-title">Saíram do ar</h2>
+            <button id="offmarket-close" class="ghost-btn" type="button">✕ Fechar</button>
+          </div>
+          <p class="gc-hint">Estes anúncios não estão mais no portal e já não entram na mediana do conjunto. Escolha o que fazer com cada um: se foi vendido, registre a venda (é o dado mais valioso para o laudo).</p>
+          <ul id="offmarket-list" class="om-list"></ul>
+          <div class="om-footer">
+            <button id="offmarket-delete-all" class="danger-btn" type="button">Excluir todos</button>
+          </div>
+        </div>
       </div>
 
       <!-- Chart modal -->
@@ -1202,7 +1218,8 @@
         </div>
         <div class="group-card__sold hidden"></div>
         <div class="group-card__footer">
-          <button class="group-chart-btn" type="button" title="Ver gráfico de evolução de preços">📈 Gráfico</button>
+          <button class="group-chart-btn" type="button" title="Onde está cada imóvel (R$/m²) e quem mexeu no preço">📈 Gráfico</button>
+          <button class="group-offmarket-btn hidden" type="button" title="Anúncios deste conjunto que saíram do ar"></button>
           <button class="group-verify-btn" type="button" title="Verificar preços dos imóveis deste conjunto">🔄 Verificar</button>
           <button class="group-delete-btn" type="button" title="Excluir todos os imóveis deste conjunto">🗑 Excluir</button>
         </div>
@@ -1323,7 +1340,7 @@
           <div class="status-actions">
             <button data-status="active" class="status-chip">Ativo</button>
             <button data-status="price_changed" class="status-chip">Preço alterado</button>
-            <button data-status="removed" class="status-chip">Removido</button>
+            <button data-status="removed" class="status-chip">Saiu do ar</button>
             <button data-status="sold" class="status-chip">Vendido…</button>
             <button data-status="excluded" class="status-chip">Excluído</button>
             <button data-status="paused" class="status-chip">Pausado</button>

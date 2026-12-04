@@ -1,5 +1,7 @@
 import { signInWithGoogle, signOut as firebaseSignOut, fetchUserPlan, fetchUserRole, fetchUserProfile, ensureUserDocument, adminListUsers, adminSetPlanMode, adminSetTrialLimit, adminDeleteUser, adminGetReport, adminSetReportRevoked, isReportRevoked, refreshIdToken, claimPlan, createSubscriptionCheckout, registerCpf, issueReport } from '../firebase/api.js';
 import { describePlan } from '../shared/plan-status.js';
+import { buildGroupChartData } from '../shared/group-chart.js';
+import { renderGroupChart } from './group-chart-view.js';
 import { cleanCpf, cpfHash, formatCpfInput, isValidCpf, maskedCpf, normalizeReportId, trialStatus } from '../shared/trial.js';
 import { PLAN_LIMITS, MERCADO_PAGO_FALLBACK_URL } from '../firebase/config.js';
 import {
@@ -34,7 +36,7 @@ const MERCADO_PAGO_URL = MERCADO_PAGO_FALLBACK_URL;
 const STATUS_LABELS = {
   active: 'Ativo',
   price_changed: 'Preço alterado',
-  removed: 'Removido',
+  removed: 'Saiu do ar',
   sold: 'Vendido',
   excluded: 'Excluído',
   paused: 'Pausado',
@@ -133,6 +135,7 @@ const els = {
   vsSubtitle: document.querySelector('#vs-subtitle'),
   vsProgressFill: document.querySelector('#vs-progress-fill'),
   vsCounters: document.querySelector('#vs-counters'),
+  vsReview: document.querySelector('#vs-review'),
   vsCancel: document.querySelector('#vs-cancel'),
   formPanel: document.querySelector('#form-panel'),
   formTitle: document.querySelector('#form-title'),
@@ -403,12 +406,21 @@ function bindEvents() {
 function bindVerificationEvents() {
   if (els.vsCancel) {
     els.vsCancel.addEventListener('click', async () => {
+      if (!lastVerificationJob?.running) {
+        // Verificação terminada: o botão fecha o aviso
+        await chrome.storage.local.remove('verificationJob');
+        return;
+      }
       els.vsCancel.disabled = true;
       try {
         await chrome.runtime.sendMessage({ type: 'RADAR_CANCEL_VERIFICATION' });
       } catch { /* sw não respondeu */ }
     });
   }
+  els.vsReview?.addEventListener('click', () => {
+    openOffMarketReview(lastVerificationJob?.removedIds || [], lastVerificationJob?.groupTitle || '');
+  });
+  bindOffMarketModal();
 
   // Escuta mudanças no storage para atualizar o progresso em tempo real
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -424,7 +436,10 @@ function bindVerificationEvents() {
   });
 }
 
+let lastVerificationJob = null;
+
 function renderVerificationStatus(job) {
+  lastVerificationJob = job || null;
   if (!els.verificationStatus) return;
 
   if (!job) {
@@ -440,22 +455,118 @@ function renderVerificationStatus(job) {
   if (job.running) {
     if (els.vsTitle) els.vsTitle.textContent = `Verificando ${job.groupTitle || 'conjunto'}…`;
     if (els.vsSubtitle) els.vsSubtitle.textContent = `${job.current} de ${job.total} imóveis`;
-    if (els.vsCancel) els.vsCancel.disabled = false;
+    if (els.vsCancel) { els.vsCancel.disabled = false; els.vsCancel.textContent = 'Cancelar'; }
   } else {
     const cancelled = job.cancelled ? ' (cancelado)' : '';
     if (els.vsTitle) els.vsTitle.textContent = `Verificação concluída${cancelled}`;
     if (els.vsSubtitle) els.vsSubtitle.textContent = job.groupTitle || '';
-    if (els.vsCancel) els.vsCancel.disabled = true;
+    if (els.vsCancel) { els.vsCancel.disabled = false; els.vsCancel.textContent = 'Fechar'; }
   }
 
   if (els.vsCounters) {
     const parts = [];
     if (job.updated)   parts.push(`<span class="vs-count vs-count--updated">↑↓ ${job.updated} atualizado${job.updated !== 1 ? 's' : ''}</span>`);
-    if (job.removed)   parts.push(`<span class="vs-count vs-count--removed">✕ ${job.removed} removido${job.removed !== 1 ? 's' : ''}</span>`);
+    if (job.removed)   parts.push(`<span class="vs-count vs-count--removed">✕ ${job.removed} saiu${job.removed !== 1 ? 'ram' : ''} do ar</span>`);
+    if (job.suspect)   parts.push(`<span class="vs-count vs-count--error" title="Não apareceu desta vez. Se não aparecer na próxima verificação, sai do ar.">? ${job.suspect} a confirmar</span>`);
     if (job.unchanged) parts.push(`<span class="vs-count vs-count--ok">✓ ${job.unchanged} sem alteração</span>`);
     if (job.errors)    parts.push(`<span class="vs-count vs-count--error">⚠ ${job.errors} erro${job.errors !== 1 ? 's' : ''}</span>`);
     els.vsCounters.innerHTML = parts.join('');
   }
+
+  if (els.vsReview) {
+    const pending = (job.removedIds || []).filter((id) => state.items.some((i) => i.id === id && i.status === 'removed'));
+    els.vsReview.classList.toggle('hidden', job.running || !pending.length);
+    els.vsReview.textContent = `Revisar ${pending.length} que saí${pending.length === 1 ? 'u' : 'ram'} do ar →`;
+  }
+}
+
+// ── Revisão dos anúncios que saíram do ar ─────────────────────
+let offMarketIds = [];
+
+function bindOffMarketModal() {
+  const modal = document.getElementById('offmarket-modal');
+  if (!modal) return;
+  const close = () => modal.classList.add('hidden');
+  document.getElementById('offmarket-close')?.addEventListener('click', close);
+  modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+  document.getElementById('offmarket-delete-all')?.addEventListener('click', async () => {
+    const ids = offMarketIds.filter((id) => state.items.some((i) => i.id === id && i.status === 'removed'));
+    if (!ids.length) return;
+    const ok = await confirmDialog({
+      title: 'Excluir os que saíram do ar',
+      message: `Excluir ${ids.length} imóve${ids.length === 1 ? 'l' : 'is'} que saí${ids.length === 1 ? 'u' : 'ram'} do ar? Essa ação não pode ser desfeita.\n\nSe algum foi vendido, registre a venda em vez de excluir: ela vira referência de preço para os laudos.`,
+      confirmText: 'Excluir todos',
+    });
+    if (!ok) return;
+    await removeItemsById(ids);
+    close();
+    showToast(`${ids.length} imóve${ids.length === 1 ? 'l excluído' : 'is excluídos'}.`, 'success');
+  });
+  document.getElementById('offmarket-list')?.addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const id = btn.dataset.id;
+    if (btn.dataset.act === 'sold') {
+      close();
+      openSaleDialog(id);
+    } else if (btn.dataset.act === 'delete') {
+      await removeItemsById([id]);
+      showToast('Imóvel excluído.', 'success');
+      renderOffMarketList();
+    } else if (btn.dataset.act === 'keep') {
+      offMarketIds = offMarketIds.filter((x) => x !== id);
+      renderOffMarketList();
+    }
+  });
+}
+
+async function removeItemsById(ids) {
+  const drop = new Set(ids);
+  if (state.editingId && drop.has(state.editingId)) closeAndResetForm();
+  state.items = state.items.filter((item) => !drop.has(item.id));
+  await persistItems();
+  render();
+}
+
+function openOffMarketReview(ids, title = '') {
+  offMarketIds = [...new Set(ids)];
+  const heading = document.getElementById('offmarket-title');
+  if (heading) heading.textContent = `Saíram do ar${title ? ` — ${title}` : ''}`;
+  renderOffMarketList();
+  document.getElementById('offmarket-modal')?.classList.remove('hidden');
+}
+
+function renderOffMarketList() {
+  const list = document.getElementById('offmarket-list');
+  if (!list) return;
+  const items = offMarketIds
+    .map((id) => state.items.find((i) => i.id === id))
+    .filter((i) => i && i.status === 'removed');
+  document.getElementById('offmarket-delete-all')?.classList.toggle('hidden', !items.length);
+  if (!items.length) {
+    list.innerHTML = '<li class="gc-empty">Tudo revisado. Os que você manteve continuam no histórico, fora da mediana.</li>';
+    renderVerificationStatus(lastVerificationJob);
+    return;
+  }
+  list.innerHTML = items.map((item) => {
+    const days = daysOnRadar(item);
+    const reason = (item.history || []).find((h) => h.type === 'status_update' && /^Saiu do ar/.test(h.label || ''))?.label?.replace(/^Saiu do ar \(verificação automática\):?\s*/, '') || '';
+    return `<li class="om-item">
+      <div class="om-item__title" title="${esc(item.title)}">${esc(item.title || 'Imóvel')}</div>
+      <div class="om-item__meta">Último preço ${formatCurrency(item.priceCurrent)}${days ? ` · ${days} dias no radar` : ''}${item.url ? ` · <a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">conferir ↗</a>` : ''}</div>
+      ${reason ? `<div class="om-item__reason">${esc(reason)}</div>` : ''}
+      <div class="om-item__actions">
+        <button class="admin-plan-btn admin-plan-btn--free" data-act="sold" data-id="${esc(item.id)}" type="button">Vendido</button>
+        <button class="admin-plan-btn admin-plan-btn--danger" data-act="delete" data-id="${esc(item.id)}" type="button">Excluir</button>
+        <button class="admin-plan-btn" data-act="keep" data-id="${esc(item.id)}" type="button">Manter</button>
+      </div>
+    </li>`;
+  }).join('');
+}
+
+function daysOnRadar(item) {
+  const start = Date.parse(item.recordDate || item.createdAt || '');
+  return Number.isFinite(start) ? Math.max(0, Math.round((Date.now() - start) / 86400000)) : 0;
 }
 
 async function startGroupVerification(group) {
@@ -1511,6 +1622,20 @@ function renderGroupInsights(groups) {
       });
     }
 
+    // Anúncios do conjunto que saíram do ar: atalho para revisar
+    const offBtn = node.querySelector('.group-offmarket-btn');
+    if (offBtn) {
+      const offIds = state.items
+        .filter((item) => normalizeGroupKey(item.groupKey) === group.key && item.status === 'removed')
+        .map((item) => item.id);
+      offBtn.classList.toggle('hidden', !offIds.length);
+      offBtn.textContent = `🧹 ${offIds.length} fora do ar`;
+      offBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openOffMarketReview(offIds, group.title);
+      });
+    }
+
     // Botão verificar preços (não propaga o clique para o card)
     const verifyBtn = node.querySelector('.group-verify-btn');
     if (verifyBtn) {
@@ -2098,124 +2223,42 @@ function bulkExportCsv() {
 //  PRICE CHART MODAL
 // ══════════════════════════════════════════════════════════════
 
-function buildItemPriceTimeline(item) {
-  const points = [];
-  const startDate = item.createdAt || item.recordDate;
-  if (startDate) {
-    points.push({ at: startDate, price: Number(item.priceInitial || item.priceCurrent) });
-  }
-  const updates = (item.history || []).filter((h) => h.type === 'price_update' && h.at && h.newPrice);
-  for (const h of [...updates].reverse()) {
-    points.push({ at: h.at, price: Number(h.newPrice) });
-  }
-  if (points.length === 0 || points[points.length - 1]?.price !== Number(item.priceCurrent)) {
-    points.push({ at: item.updatedAt || new Date().toISOString(), price: Number(item.priceCurrent) });
-  }
-  return points.filter((p) => p.price > 0).sort((a, b) => a.at.localeCompare(b.at));
-}
-
 function openChartModal(group) {
   const modal = document.getElementById('chart-modal');
   const title = document.getElementById('chart-modal-title');
   const body = document.getElementById('chart-modal-body');
   if (!modal || !body) return;
 
-  title.textContent = `Evolução de preços — ${group.title}`;
-  body.innerHTML = '';
-
-  const items = state.items.filter(
-    (item) => normalizeGroupKey(item.groupKey) === group.key && Number(item.priceCurrent) > 0
-  );
-
-  if (!items.length) {
-    body.innerHTML = '<p style="color:var(--muted);font-size:12px;text-align:center;padding:20px">Nenhum item com preço neste conjunto.</p>';
-    modal.classList.remove('hidden');
-    return;
-  }
-
-  const timelines = items.map((item) => ({ item, points: buildItemPriceTimeline(item) }));
-  const allPoints = timelines.flatMap((t) => t.points);
-  const allPrices = allPoints.map((p) => p.price);
-  const allTimes = allPoints.map((p) => new Date(p.at).getTime());
-
-  const minTime = Math.min(...allTimes);
-  const maxTime = Math.max(...allTimes);
-  const minPrice = Math.min(...allPrices);
-  const maxPrice = Math.max(...allPrices);
-  const priceRange = maxPrice - minPrice || 1;
-  const timeRange = maxTime - minTime || 1;
-
-  const W = 340, H = 180, PAD = { t: 12, r: 12, b: 28, l: 10 };
-  const cW = W - PAD.l - PAD.r;
-  const cH = H - PAD.t - PAD.b;
-
-  const toX = (t) => PAD.l + ((new Date(t).getTime() - minTime) / timeRange) * cW;
-  const toY = (p) => PAD.t + cH - ((p - minPrice) / priceRange) * cH;
-
-  const COLORS = ['#818cf8', '#fb923c', '#34d399', '#f87171', '#a78bfa', '#38bdf8', '#fbbf24', '#4ade80'];
-
-  const svgParts = [`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`];
-
-  // Grid lines
-  for (let i = 0; i <= 4; i++) {
-    const y = PAD.t + (cH / 4) * i;
-    const price = maxPrice - (priceRange / 4) * i;
-    svgParts.push(`<line x1="${PAD.l}" y1="${y}" x2="${W - PAD.r}" y2="${y}" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>`);
-    if (i === 0 || i === 2 || i === 4) {
-      svgParts.push(`<text x="${PAD.l}" y="${y - 2}" fill="rgba(120,140,180,0.8)" font-size="8">${formatCurrencyShort(price)}</text>`);
-    }
-  }
-
-  // Item lines
-  timelines.forEach(({ item, points }, idx) => {
-    if (points.length < 1) return;
-    const color = COLORS[idx % COLORS.length];
-    const pts = points.map((p) => `${toX(p.at).toFixed(1)},${toY(p.price).toFixed(1)}`).join(' ');
-    if (points.length > 1) {
-      svgParts.push(`<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linejoin="round"/>`);
-    }
-    // Dots
-    for (const p of points) {
-      svgParts.push(`<circle cx="${toX(p.at).toFixed(1)}" cy="${toY(p.price).toFixed(1)}" r="3" fill="${color}" stroke="rgba(0,0,0,0.5)" stroke-width="1"/>`);
-    }
+  title.textContent = `Conjunto — ${group.title}`;
+  // Todos os imóveis do conjunto: anúncios, vendidos e fora do ar
+  const items = state.items.filter((item) => normalizeGroupKey(item.groupKey) === group.key);
+  const data = buildGroupChartData(items, {
+    clusterOf: (id) => state.dupIndex?.get(id)?.clusterId || id,
   });
+  body.innerHTML = renderGroupChart(data);
 
-  // X axis dates
-  const dateStep = timeRange / 3;
-  for (let i = 0; i <= 3; i++) {
-    const t = minTime + dateStep * i;
-    const x = PAD.l + (dateStep * i / timeRange) * cW;
-    const label = new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
-    svgParts.push(`<text x="${x}" y="${H - 6}" fill="rgba(120,140,180,0.8)" font-size="8" text-anchor="middle">${label}</text>`);
-  }
-
-  svgParts.push('</svg>');
-
-  const svgEl = document.createElement('div');
-  svgEl.className = 'chart-svg-wrap';
-  svgEl.innerHTML = svgParts.join('');
-  body.appendChild(svgEl);
-
-  // Legend
-  const legend = document.createElement('div');
-  legend.className = 'chart-legend';
-  timelines.forEach(({ item }, idx) => {
-    const color = COLORS[idx % COLORS.length];
-    const span = document.createElement('span');
-    span.className = 'chart-legend-item';
-    span.innerHTML = `<span class="chart-legend-dot" style="background:${color}"></span>${item.title.slice(0, 28)}`;
-    legend.appendChild(span);
+  // Toque numa bolinha ou num imóvel da lista: mostra o imóvel e o link do anúncio
+  const info = body.querySelector('.gc-selected');
+  const select = (id) => {
+    const item = items.find((i) => i.id === id);
+    if (!item || !info) return;
+    const point = data.points.find((p) => p.id === id);
+    const area = Number(item.area) || 0;
+    const price = point?.price || Number(item.priceCurrent) || 0;
+    info.innerHTML = `
+      <strong>${esc(item.title || 'Imóvel')}</strong>
+      <span>${formatCurrency(price)}${area ? ` · ${area.toLocaleString('pt-BR')} m² · ${formatCurrency(price / area)}/m²` : ''} · ${esc(statusLabel(item.status))}</span>
+      ${item.url ? `<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Abrir anúncio ↗</a>` : ''}`;
+    info.classList.remove('hidden');
+    body.querySelectorAll('.is-selected').forEach((el) => el.classList.remove('is-selected'));
+    body.querySelectorAll(`[data-id="${CSS.escape(id)}"]`).forEach((el) => el.classList.add('is-selected'));
+  };
+  body.querySelectorAll('.gc-dot, .gc-mover').forEach((el) => {
+    el.addEventListener('click', () => select(el.dataset.id));
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(el.dataset.id); } });
   });
-  body.appendChild(legend);
 
   modal.classList.remove('hidden');
-}
-
-function formatCurrencyShort(value) {
-  const n = Number(value || 0);
-  if (n >= 1000000) return `R$${(n / 1000000).toFixed(1)}M`;
-  if (n >= 1000) return `R$${(n / 1000).toFixed(0)}K`;
-  return `R$${n.toFixed(0)}`;
 }
 
 async function exportJson() {

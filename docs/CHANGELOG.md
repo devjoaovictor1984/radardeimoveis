@@ -1,4 +1,9 @@
-## Próxima — v1.7.2 · Cancelar laudo (não publicada)
+## Próxima — v1.7.2 · Cancelar laudo, gráfico novo e "saiu do ar" (não publicada)
+- **gráfico do conjunto refeito** (`shared/group-chart.js` + `sidepanel/group-chart-view.js`): no lugar das linhas emaranhadas, (1) "Onde está cada imóvel" — R$/m² de cada imóvel em faixas Anúncios / Vendidos / Fora do ar, com mediana e faixa central (P25–P75) dos anúncios, anúncios repetidos viram um ponto, toque mostra o imóvel e o link; (2) "Quem mexeu no preço" — primeiro preço → atual, % e dias no ar; (3) mediana do m² mês a mês quando há 3+ meses de histórico; tabela acessível; cores validadas (azul / verde-água / anel cinza)
+- **Verificar detecta anúncio que saiu do ar** (`shared/verify.js`): antes, portal que redireciona para a busca contava como "erro" e o imóvel seguia na mediana. Agora: página diz que saiu ou redirecionou para fora do anúncio → **Saiu do ar** na hora; mesma URL sem anúncio → "a confirmar", vira Saiu do ar só na 2ª verificação seguida; captcha/login/layout desconhecido → não muda nada; anúncio que volta ao ar volta a Ativo
+- nada é excluído automaticamente: "Saiu do ar" já fica fora da mediana; no fim da verificação, **Revisar** (e o botão **🧹 N fora do ar** no card do conjunto) lista cada um com **Vendido / Excluir / Manter** e "Excluir todos"
+- status `removed` agora aparece como **"Saiu do ar"** no painel e no guia
+- testes: 303 → 323 (`tests/group-chart.test.js`, `tests/verify.test.js`); corrigido teste de `daysSince` que falhava à noite (usava data UTC)
 - **admin: "Laudos emitidos"** — busca pelo número (RI-XXXX-XXXX) e mostra imóvel, valor, profissional, conta, plano e data; botão **Cancelar laudo** (motivo opcional) e **Reativar laudo**
 - cancelar não apaga: `reports/{id}.revoked = true` + `revokedAt`; a verificação pública (`/v/`) mostra "Laudo cancelado" com a data; reativar volta a "Laudo autêntico" e remove `revokedAt`
 - o motivo fica em `report_notes/{id}`, só admin lê (o laudo em `reports/` é público); crédito gratuito usado não volta
