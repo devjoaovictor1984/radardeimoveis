@@ -200,8 +200,12 @@ async function updateJobState(patch) {
   await chrome.storage.local.set({ verificationJob: _activeJob });
 }
 
+// Motivo do último 'error' de verifyOneItem (vai para job.errorReasons).
+let _lastErrorReason = '';
+
 async function verifyOneItem(item) {
   let tab = null;
+  _lastErrorReason = '';
   try {
     tab = await chrome.tabs.create({ url: item.url, active: false });
     await waitForTabComplete(tab.id, 20000);
@@ -215,7 +219,7 @@ async function verifyOneItem(item) {
 
     const store = await chrome.storage.local.get(['properties']);
     const stored = (Array.isArray(store.properties) ? store.properties : []).find((i) => i.id === item.id);
-    if (!stored) return 'error';
+    if (!stored) { _lastErrorReason = 'sem-resposta'; return 'error'; }
 
     const result = classifyVerification({
       originalUrl: item.url,
@@ -258,6 +262,7 @@ async function verifyOneItem(item) {
       }
       return 'unchanged';
     }
+    _lastErrorReason = result.reason;
     return 'error';
   } finally {
     if (tab) {
@@ -333,6 +338,7 @@ async function runVerificationQueue(items, groupKey, groupTitle) {
       outcome = await verifyOneItem(items[i]);
     } catch (err) {
       console.error('[Radar Bot] Erro em', items[i]?.url, err?.message);
+      _lastErrorReason = /timeout/i.test(err?.message || '') ? 'demorou' : 'sem-resposta';
     }
 
     const patch = {};
@@ -343,7 +349,11 @@ async function runVerificationQueue(items, groupKey, groupTitle) {
     }
     if (outcome === 'suspect')   patch.suspect   = (_activeJob.suspect   || 0) + 1;
     if (outcome === 'unchanged') patch.unchanged = (_activeJob.unchanged || 0) + 1;
-    if (outcome === 'error')     patch.errors    = (_activeJob.errors    || 0) + 1;
+    if (outcome === 'error') {
+      patch.errors = (_activeJob.errors || 0) + 1;
+      const why = _lastErrorReason || 'sem-resposta';
+      patch.errorReasons = { ...(_activeJob.errorReasons || {}), [why]: ((_activeJob.errorReasons || {})[why] || 0) + 1 };
+    }
     if (Object.keys(patch).length) await updateJobState(patch);
 
     if (i < items.length - 1 && !_activeJob?.cancelled) {
@@ -408,6 +418,7 @@ async function startVerification(groupKey, groupTitle, items) {
     suspect: 0,
     unchanged: 0,
     errors: 0,
+    errorReasons: {},
     startedAt: new Date().toISOString(),
     doneAt: null
   };

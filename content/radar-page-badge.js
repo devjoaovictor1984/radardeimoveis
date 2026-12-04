@@ -20,6 +20,42 @@
     } catch { return raw; }
   }
 
+  // Dados estruturados (schema.org em <script type="application/ld+json">):
+  // os portais publicam isso para o Google e mudam bem menos que o layout.
+  // Devolve a primeira oferta com preço: { price, availability }.
+  function ldOffer() {
+    const seen = new Set();
+    const pick = (node, depth) => {
+      if (!node || typeof node !== 'object' || depth > 8 || seen.has(node)) return null;
+      seen.add(node);
+      if (Array.isArray(node)) {
+        for (const child of node) {
+          const hit = pick(child, depth + 1);
+          if (hit) return hit;
+        }
+        return null;
+      }
+      const offers = node.offers;
+      for (const offer of Array.isArray(offers) ? offers : offers ? [offers] : []) {
+        const price = Number(String(offer?.price ?? '').replace(/[^\d.]/g, ''));
+        if (price > 0) return { price, availability: String(offer.availability || '') };
+      }
+      for (const key of ['@graph', 'mainEntity', 'about', 'Object', 'itemOffered']) {
+        const hit = pick(node[key], depth + 1);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
+      let data = null;
+      try { data = JSON.parse(script.textContent); } catch { continue; }
+      const hit = pick(data, 0);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  const ldPrice = () => ldOffer()?.price || 0;
+
   function fmt(n) {
     return Number(n).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
   }
@@ -29,10 +65,14 @@
       isIndividualPage: () =>
         !document.querySelector('section.olx-adcard') &&
         !!(
+          /-\d{7,}\/?$/.test(window.location.pathname) ||
+          ldPrice() > 0 ||
           document.querySelector('span.typo-title-large') ||
           document.querySelector('[class*="ad__sc-q5xder"]')
         ),
       getCurrentPrice: () => {
+        const fromLd = ldPrice();
+        if (fromLd) return fromLd;
         const el =
           document.querySelector('span.typo-title-large') ||
           document.querySelector('[class*="ad__sc-q5xder"] p.text-primary') ||
@@ -47,6 +87,8 @@
     'vivareal.com.br': {
       isIndividualPage: () => /\/imovel\//.test(window.location.pathname),
       getCurrentPrice: () => {
+        const fromLd = ldPrice();
+        if (fromLd) return fromLd;
         const el =
           document.querySelector('.value-item.value-item__value-highlight .value-item__value') ||
           document.querySelector('.value-item__value');
@@ -60,6 +102,8 @@
     'zapimoveis.com.br': {
       isIndividualPage: () => /\/imovel\//.test(window.location.pathname),
       getCurrentPrice: () => {
+        const fromLd = ldPrice();
+        if (fromLd) return fromLd;
         const el =
           document.querySelector('.value-item.value-item__value-highlight .value-item__value') ||
           document.querySelector('p.value-item__value');
@@ -73,7 +117,9 @@
     'chavesnamao.com.br': {
       isIndividualPage: () => /\/imovel\//.test(window.location.pathname),
       getCurrentPrice: () => {
-        const el = document.querySelector('span.style_clamp__m7txb');
+        const fromLd = ldPrice();
+        if (fromLd) return fromLd;
+        const el = document.querySelector('[class*="style_priceValue"]') || document.querySelector('span.style_clamp__m7txb');
         return parseMoney(el?.textContent);
       },
       getPageDate: () => {
@@ -85,6 +131,8 @@
     'imovelweb.com.br': {
       isIndividualPage: () => /\/propriedades\//.test(window.location.pathname),
       getCurrentPrice: () => {
+        const fromLd = ldPrice();
+        if (fromLd) return fromLd;
         const el =
           document.querySelector('.price-value span span') ||
           document.querySelector('.price-value span') ||
@@ -329,6 +377,7 @@
   ];
 
   function isPageRemoved() {
+    if (/(SoldOut|Discontinued|OutOfStock)$/i.test(ldOffer()?.availability || '')) return true;
     const title = fold(document.title);
     if (/\b404\b/.test(title)) return true;
     if (document.querySelector('[class*="notFound"],[class*="not-found"],[class*="errorPage"],[class*="error-page"],[class*="adUnavailable"],[class*="ad-unavailable"],[class*="listing-unavailable"]')) return true;

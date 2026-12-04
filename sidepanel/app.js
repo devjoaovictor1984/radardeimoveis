@@ -467,10 +467,15 @@ function renderVerificationStatus(job) {
   if (els.vsCounters) {
     const parts = [];
     if (job.updated)   parts.push(`<span class="vs-count vs-count--updated">↑↓ ${job.updated} atualizado${job.updated !== 1 ? 's' : ''}</span>`);
-    if (job.removed)   parts.push(`<span class="vs-count vs-count--removed">✕ ${job.removed} saiu${job.removed !== 1 ? 'ram' : ''} do ar</span>`);
+    if (job.removed)   parts.push(`<span class="vs-count vs-count--removed">✕ ${job.removed} ${job.removed !== 1 ? 'saíram' : 'saiu'} do ar</span>`);
     if (job.suspect)   parts.push(`<span class="vs-count vs-count--error" title="Não apareceu desta vez. Se não aparecer na próxima verificação, sai do ar.">? ${job.suspect} a confirmar</span>`);
     if (job.unchanged) parts.push(`<span class="vs-count vs-count--ok">✓ ${job.unchanged} sem alteração</span>`);
-    if (job.errors)    parts.push(`<span class="vs-count vs-count--error">⚠ ${job.errors} erro${job.errors !== 1 ? 's' : ''}</span>`);
+    if (job.errors) {
+      const why = Object.entries(job.errorReasons || {}).sort((a, b) => b[1] - a[1])
+        .map(([k, n]) => `${n} ${VERIFY_ERROR_LABELS[k] || k}`).join('\n');
+      const tip = `Nada foi alterado nesses imóveis.${why ? `\n${why}` : ''}`;
+      parts.push(`<span class="vs-count vs-count--error" title="${esc(tip)}">⚠ ${job.errors} erro${job.errors !== 1 ? 's' : ''}</span>`);
+    }
     els.vsCounters.innerHTML = parts.join('');
   }
 
@@ -480,6 +485,13 @@ function renderVerificationStatus(job) {
     els.vsReview.textContent = `Revisar ${pending.length} que saí${pending.length === 1 ? 'u' : 'ram'} do ar →`;
   }
 }
+
+const VERIFY_ERROR_LABELS = {
+  'sem-preco': 'abriram, mas o preço não foi encontrado na página',
+  'sem-resposta': 'não responderam (página não carregou)',
+  demorou: 'demoraram demais para abrir',
+  bloqueado: 'o portal pediu verificação (captcha ou login)',
+};
 
 // ── Revisão dos anúncios que saíram do ar ─────────────────────
 let offMarketIds = [];
