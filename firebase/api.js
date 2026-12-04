@@ -484,7 +484,12 @@ export async function adminGetReport(reportId, idToken) {
   const report = reportFromDoc(await res.json());
   if (noteRes?.ok) {
     const nf = (await noteRes.json()).fields || {};
-    report.note = { action: nf.action?.stringValue || '', reason: nf.reason?.stringValue || '', updatedAt: nf.updatedAt?.timestampValue || '' };
+    report.note = {
+      action: nf.action?.stringValue || '',
+      reason: nf.reason?.stringValue || '',
+      by: nf.by?.stringValue || '',
+      updatedAt: nf.updatedAt?.timestampValue || '',
+    };
   }
   return report;
 }
@@ -495,6 +500,21 @@ export async function adminSetReportRevoked(reportId, revoked, { reason = '', ad
   if (!result.ok) {
     const err = commitError(result, revoked ? 'Não foi possível cancelar o laudo.' : 'Não foi possível reativar o laudo.');
     if (result.status === 403) err.message = 'Sem permissão. Publique as regras novas do Firestore (firebase deploy --only firestore:rules).';
+    if (result.status === 404) err.message = 'Laudo não encontrado.';
+    throw err;
+  }
+  return { ok: true };
+}
+
+/**
+ * O próprio emissor cancela um laudo dele (sem volta: reativar é só
+ * com o admin). As regras conferem que o laudo é dessa conta.
+ */
+export async function cancelOwnReport(reportId, { uid, reason = '' }, idToken) {
+  const result = await commit(buildRevokeReportWrites(reportId, { revoked: true, reason, adminUid: uid }), idToken);
+  if (!result.ok) {
+    const err = commitError(result, 'Não foi possível cancelar o laudo.');
+    if (result.status === 403) err.message = 'Este laudo não pode ser cancelado por esta conta (foi emitido por outra conta ou já está cancelado).';
     if (result.status === 404) err.message = 'Laudo não encontrado.';
     throw err;
   }

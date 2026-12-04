@@ -127,7 +127,7 @@ await patchUser('erin', 'owner', { role: 'admin' });
 await test('admin não exclui outro admin', async () => denied(await commit('carol', buildDeleteUserWrites('erin', '', ROOT))));
 
 console.log('cancelar laudo (admin)');
-await test('dono não cancela o próprio laudo', async () => denied(await commit('alice', buildRevokeReportWrites(firstId, { revoked: true }, ROOT))));
+await test('dono não cancela com a nota em nome de outro', async () => denied(await commit('alice', buildRevokeReportWrites(firstId, { revoked: true, adminUid: 'carol' }, ROOT))));
 await test('usuário não lê o motivo do cancelamento', async () => denied(await call('GET', `/report_notes/${firstId}`, 'alice')));
 await test('admin cancela o laudo com motivo', async () => ok(await commit('carol', buildRevokeReportWrites(firstId, { revoked: true, reason: 'área errada', adminUid: 'carol' }, ROOT))));
 await test('verificação pública vê o cancelamento', async () => {
@@ -150,5 +150,31 @@ await test('cancelar número inexistente é recusado', async () => {
   const r = await commit('carol', buildRevokeReportWrites('RI-2222-2222', { revoked: true }, ROOT));
   assert.ok(r.status !== 200, `esperava recusa, veio ${r.status}`);
 });
+
+console.log('cancelar laudo (emissor)');
+const own = { reportId: 'RI-3333-3333' };
+ok(await call('PATCH', `/reports/${own.reportId}`, 'owner', { fields: toFields({ uid: 'alice', kind: 'premium', type: 'appraisal', city: 'Campinas' }) }));
+await test('outra conta não cancela o laudo da alice', async () => denied(await commit('bob', buildRevokeReportWrites(own.reportId, { revoked: true, adminUid: 'bob' }, ROOT))));
+await test('outra conta não grava nota no laudo da alice', async () => denied(await call(
+  'PATCH', `/report_notes/${own.reportId}`, 'bob', { fields: toFields({ action: 'revoked', by: 'bob' }) })));
+await test('emissor não grava nota sem cancelar junto', async () => denied(await call(
+  'PATCH', `/report_notes/${own.reportId}`, 'alice', { fields: toFields({ action: 'revoked', by: 'alice' }) })));
+await test('emissor não altera o valor ao cancelar', async () => denied(await call(
+  'PATCH', `/reports/${own.reportId}?updateMask.fieldPaths=value&updateMask.fieldPaths=revoked`, 'alice',
+  { fields: toFields({ value: 1, revoked: true }) })));
+await test('emissor cancela o próprio laudo com motivo', async () => {
+  ok(await commit('alice', buildRevokeReportWrites(own.reportId, { revoked: true, reason: 'errei a área', adminUid: 'alice' }, ROOT)));
+  const r = await call('GET', `/reports/${own.reportId}`, null);
+  assert.equal(r.body.fields.revoked.booleanValue, true);
+});
+await test('emissor não lê a nota', async () => denied(await call('GET', `/report_notes/${own.reportId}`, 'alice')));
+await test('admin vê que foi o emissor', async () => {
+  const r = await call('GET', `/report_notes/${own.reportId}`, 'carol');
+  ok(r);
+  assert.equal(r.body.fields.by.stringValue, 'alice');
+});
+await test('emissor não reativa', async () => denied(await commit('alice', buildRevokeReportWrites(own.reportId, { revoked: false, adminUid: 'alice' }, ROOT))));
+await test('emissor não troca a nota de um laudo já cancelado', async () => denied(await commit('alice', buildRevokeReportWrites(own.reportId, { revoked: true, reason: 'x', adminUid: 'alice' }, ROOT))));
+await test('admin reativa o que o emissor cancelou', async () => ok(await commit('carol', buildRevokeReportWrites(own.reportId, { revoked: false, adminUid: 'carol' }, ROOT))));
 
 console.log(`\n${passed} cenários ok${process.exitCode ? ' — HÁ FALHAS' : ''}`);

@@ -9,7 +9,9 @@
 - o motivo fica em `report_notes/{id}`, só admin lê (o laudo em `reports/` é público); crédito gratuito usado não volta
 - extensão: ao gerar de novo um laudo cujo número foi cancelado, emite um número novo em vez de reaproveitar o cancelado
 - regras: update de `reports` pelo admin só em `revoked`/`revokedAt`; nova coleção `report_notes` (**precisa publicar**: `firebase deploy --only firestore:rules`)
-- `tests-rules`: 45 cenários no emulador (inclui exclusão de usuário e cancelamento), todos ok
+- **o próprio emissor cancela o laudo dele**: no painel de avaliação, "Laudo RI-… emitido em … · Cancelar laudo" (motivo opcional, sem volta); reativar continua só com o admin; o admin vê "Cancelado pelo próprio emissor"; crédito gratuito não volta
+- regras: emissor só muda `revoked` false→true (+ `revokedAt` = hora do servidor) no laudo com `uid` dele, e só grava a nota no mesmo commit do cancelamento
+- `tests-rules`: 55 cenários no emulador (inclui exclusão de usuário e cancelamento pelo admin e pelo emissor), todos ok
 
 ## 2026-12-03 — v1.7.1 · Excluir usuário, backup completo e guia de uso
 - **admin: botão Excluir** no usuário — apaga `users/{uid}` e libera o CPF (`cpf_index/{hash}`) no mesmo commit; laudos emitidos continuam verificáveis; não aparece para a própria conta nem para outros admins (regras do Firestore impõem o mesmo); avisa se há assinatura ativa no Mercado Pago

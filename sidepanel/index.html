@@ -489,6 +489,11 @@
           <button id="apr-upgrade" class="btn-upgrade-inline" type="button">Ver Premium</button>
         </div>
 
+        <div id="apr-issued" class="apr-issued hidden">
+          <span id="apr-issued-text"></span>
+          <button id="apr-cancel-report" class="apr-issued__cancel" type="button">Cancelar laudo</button>
+        </div>
+
         <div class="form-actions sel-actions">
           <button class="primary-btn" id="apr-generate" type="button">Gerar laudo</button>
           <button class="ghost-btn" id="apr-save" type="button">Salvar</button>
@@ -1160,6 +1165,7 @@
         <div class="confirm-modal__box">
           <h2 id="confirm-modal-title">Confirmar ação</h2>
           <p id="confirm-modal-msg"></p>
+          <input id="confirm-modal-input" class="confirm-modal__input hidden" type="text" maxlength="500" />
           <div class="confirm-modal__actions">
             <button id="confirm-modal-cancel" class="ghost-btn" type="button">Cancelar</button>
             <button id="confirm-modal-ok" class="danger-btn" type="button">Confirmar</button>

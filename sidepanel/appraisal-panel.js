@@ -536,6 +536,7 @@ export function createAppraisalPanel(deps) {
     $('apr-verify-cpf').classList.toggle('hidden', a.mode !== 'needs-cpf');
     $('apr-upgrade').classList.toggle('hidden', a.mode === 'reissue');
     if (!generating) $('apr-generate').textContent = a.mode === 'trial' ? 'Emitir laudo (usa 1 crédito)' : 'Gerar laudo';
+    renderIssuedBar();
     switch (a.mode) {
       case 'reissue':
         text.textContent = `Laudo ${draft.issued.reportId} já emitido para este imóvel: reemitir não gasta crédito.`;
@@ -551,6 +552,44 @@ export function createAppraisalPanel(deps) {
         break;
       default:
         text.textContent = `Plano gratuito: prévia com até ${n} comparáveis. Entre com o Google e verifique seu CPF para ganhar laudos completos.`;
+    }
+  }
+
+  /** Laudo já emitido para este imóvel: mostra o número e o botão de cancelar. */
+  function renderIssuedBar() {
+    const issued = issuedMatches(draft.issued, draft.subject) ? draft.issued : null;
+    $('apr-issued').classList.toggle('hidden', !issued?.reportId || !deps.cancelReport);
+    if (!issued?.reportId) return;
+    const when = issued.issuedAt ? new Date(issued.issuedAt).toLocaleDateString('pt-BR') : '';
+    $('apr-issued-text').textContent = `Laudo ${issued.reportId} emitido${when ? ` em ${when}` : ''}.`;
+  }
+
+  async function cancelIssued() {
+    const issued = issuedMatches(draft.issued, draft.subject) ? draft.issued : null;
+    if (!issued?.reportId) return;
+    const reason = await deps.confirmDialog({
+      title: 'Cancelar laudo',
+      message: `Cancelar o laudo ${issued.reportId}?\n\n`
+        + '• Quem ler o QR verá "Laudo cancelado: não deve ser considerado".\n'
+        + '• Não é possível desfazer.\n'
+        + (issued.kind === 'trial' ? '• O crédito gratuito usado não volta: emitir de novo usa outro crédito.\n' : '• Se gerar o laudo de novo, sai um número novo.\n'),
+      confirmText: 'Cancelar laudo',
+      cancelText: 'Voltar',
+      input: 'Motivo (opcional)',
+    });
+    if (reason === null || reason === false) return;
+    const btn = $('apr-cancel-report');
+    btn.disabled = true;
+    try {
+      await deps.cancelReport(issued.reportId, reason);
+      draft.issued = null;
+      await save({ silent: true });
+      deps.showToast(`Laudo ${issued.reportId} cancelado.`, 'success');
+    } catch (error) {
+      deps.showToast(error?.message || 'Não foi possível cancelar o laudo.', 'error');
+    } finally {
+      btn.disabled = false;
+      renderPlanNotice();
     }
   }
 
@@ -896,6 +935,7 @@ export function createAppraisalPanel(deps) {
     $('apr-save').addEventListener('click', () => save());
     $('apr-upgrade').addEventListener('click', () => deps.onUpgrade());
     $('apr-verify-cpf').addEventListener('click', () => deps.onVerifyCpf());
+    $('apr-cancel-report').addEventListener('click', () => cancelIssued());
     $('apr-generate').addEventListener('click', generate);
   }
 

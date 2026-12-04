@@ -140,6 +140,18 @@ service cloud.firestore {
         && (!('value' in d) || d.value is number);
     }
 
+    function reportPath(reportId) {
+      return /databases/$(database)/documents/reports/$(reportId);
+    }
+
+    function isOwnerCancel() {
+      return isSignedIn()
+        && resource.data.uid == request.auth.uid
+        && resource.data.get('revoked', false) == false
+        && request.resource.data.revoked == true
+        && request.resource.data.revokedAt == request.time;
+    }
+
     function isPremiumIssue() {
       return request.resource.data.kind == 'premium'
         && get(userPath(request.auth.uid)).data.plan == 'premium';
@@ -162,16 +174,28 @@ service cloud.firestore {
                     && isValidReport(reportId)
                     && (isPremiumIssue() || isTrialIssue(reportId));
       // Admin pode cancelar/reativar (só revoked e revokedAt) ou apagar um laudo.
-      allow update: if isAdmin()
-                    && request.resource.data.diff(resource.data).affectedKeys()
+      // O próprio emissor só CANCELA (não reativa) um laudo dele ainda válido.
+      allow update: if request.resource.data.diff(resource.data).affectedKeys()
                          .hasOnly(['revoked', 'revokedAt'])
-                    && request.resource.data.revoked is bool;
+                    && request.resource.data.revoked is bool
+                    && (isAdmin() || isOwnerCancel());
       allow delete: if isAdmin();
     }
 
     // Motivo do cancelamento: privado do admin (reports/ é leitura pública).
     match /report_notes/{reportId} {
       allow read, write: if isAdmin();
+      // O emissor grava o motivo só no mesmo commit em que cancela o laudo.
+      allow create, update: if isSignedIn()
+                    && get(reportPath(reportId)).data.uid == request.auth.uid
+                    && get(reportPath(reportId)).data.get('revoked', false) == false
+                    && getAfter(reportPath(reportId)).data.get('revoked', false) == true
+                    && request.resource.data.keys().hasOnly(['action', 'reason', 'by', 'updatedAt'])
+                    && request.resource.data.action == 'revoked'
+                    && request.resource.data.by == request.auth.uid
+                    && request.resource.data.get('reason', '') is string
+                    && request.resource.data.get('reason', '').size() <= 500
+                    && request.resource.data.updatedAt == request.time;
     }
 
     // Coleções internas do backend — nenhum acesso pelo cliente.

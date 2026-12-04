@@ -1,4 +1,4 @@
-import { signInWithGoogle, signOut as firebaseSignOut, fetchUserPlan, fetchUserRole, fetchUserProfile, ensureUserDocument, adminListUsers, adminSetPlanMode, adminSetTrialLimit, adminDeleteUser, adminGetReport, adminSetReportRevoked, isReportRevoked, refreshIdToken, claimPlan, createSubscriptionCheckout, registerCpf, issueReport } from '../firebase/api.js';
+import { signInWithGoogle, signOut as firebaseSignOut, fetchUserPlan, fetchUserRole, fetchUserProfile, ensureUserDocument, adminListUsers, adminSetPlanMode, adminSetTrialLimit, adminDeleteUser, adminGetReport, adminSetReportRevoked, isReportRevoked, cancelOwnReport, refreshIdToken, claimPlan, createSubscriptionCheckout, registerCpf, issueReport } from '../firebase/api.js';
 import { describePlan } from '../shared/plan-status.js';
 import { buildGroupChartData } from '../shared/group-chart.js';
 import { renderGroupChart } from './group-chart-view.js';
@@ -233,6 +233,7 @@ const appraisalPanel = createAppraisalPanel({
   onVerifyCpf: () => openCpfModal(),
   issueReport: (args) => issueAppraisalReport(args),
   isReportRevoked: (reportId) => isReportRevoked(reportId),
+  cancelReport: (reportId, reason) => cancelAppraisalReport(reportId, reason),
   onOpen: () => closeAllPanels(),
   onUpgrade: () => openUpgradePage(),
   saveArea: async (id, area) => {
@@ -872,6 +873,12 @@ async function issueAppraisalReport({ reportId, pub }) {
     showAuthState('user');
   }
   return { ...result, kind };
+}
+
+/** O emissor cancela um laudo dele (reativar fica só com o admin). */
+async function cancelAppraisalReport(reportId, reason) {
+  if (!authState.uid) throw new Error('Entre com o Google (a mesma conta que emitiu o laudo) para cancelar.');
+  return cancelOwnReport(reportId, { uid: authState.uid, reason }, await freshIdToken());
 }
 
 function renderTrialChip() {
@@ -2967,7 +2974,11 @@ function showToast(message, tone = 'info') {
  * Modal de confirmação que substitui window.confirm().
  * @returns {Promise<boolean>}
  */
-function confirmDialog({ title = 'Confirmar ação', message = '', confirmText = 'Confirmar', cancelText = 'Cancelar', tone = 'danger' } = {}) {
+/**
+ * Com `input` (texto de exemplo do campo), resolve com o texto digitado
+ * (pode ser '') ou null se cancelar; sem `input`, resolve true/false.
+ */
+function confirmDialog({ title = 'Confirmar ação', message = '', confirmText = 'Confirmar', cancelText = 'Cancelar', tone = 'danger', input = null } = {}) {
   return new Promise((resolve) => {
     const modal = document.getElementById('confirm-modal');
     if (!modal) { resolve(window.confirm(message)); return; }
@@ -2976,6 +2987,13 @@ function confirmDialog({ title = 'Confirmar ação', message = '', confirmText =
     const msgEl = document.getElementById('confirm-modal-msg');
     const okBtn = document.getElementById('confirm-modal-ok');
     const cancelBtn = document.getElementById('confirm-modal-cancel');
+    const inputEl = document.getElementById('confirm-modal-input');
+    const withInput = typeof input === 'string' && inputEl;
+    if (inputEl) {
+      inputEl.value = '';
+      inputEl.placeholder = withInput ? input : '';
+      inputEl.classList.toggle('hidden', !withInput);
+    }
 
     titleEl.textContent = title;
     msgEl.textContent = message;
@@ -2989,12 +3007,16 @@ function confirmDialog({ title = 'Confirmar ação', message = '', confirmText =
       cancelBtn.removeEventListener('click', onCancel);
       modal.removeEventListener('click', onBackdrop);
       document.removeEventListener('keydown', onKey);
-      resolve(result);
+      if (withInput) resolve(result ? inputEl.value.trim() : null);
+      else resolve(result);
     };
     const onOk = () => cleanup(true);
     const onCancel = () => cleanup(false);
     const onBackdrop = (e) => { if (e.target === modal) cleanup(false); };
-    const onKey = (e) => { if (e.key === 'Escape') cleanup(false); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') cleanup(false);
+      else if (e.key === 'Enter' && withInput && e.target === inputEl) cleanup(true);
+    };
 
     okBtn.addEventListener('click', onOk);
     cancelBtn.addEventListener('click', onCancel);
@@ -3002,7 +3024,7 @@ function confirmDialog({ title = 'Confirmar ação', message = '', confirmText =
     document.addEventListener('keydown', onKey);
 
     modal.classList.remove('hidden');
-    requestAnimationFrame(() => okBtn.focus());
+    requestAnimationFrame(() => (withInput ? inputEl : okBtn).focus());
   });
 }
 
@@ -3278,7 +3300,11 @@ function renderAdminReport(id, r) {
   const place = [r.neighborhood, r.city].filter(Boolean).join(', ');
   const value = r.value ? r.value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }) : '—';
   const broker = [r.brokerName, r.brokerCreci ? `CRECI ${r.brokerCreci}` : ''].filter(Boolean).join(' · ') || '—';
-  const reason = r.note?.reason ? `<div class="admin-user-card__date">Motivo: ${esc(r.note.reason)}</div>` : '';
+  const byOwner = r.revoked && r.note?.action === 'revoked' && r.note.by && r.note.by === r.uid;
+  const reason = [
+    byOwner ? 'Cancelado pelo próprio emissor' : '',
+    r.note?.reason ? `Motivo: ${esc(r.note.reason)}` : '',
+  ].filter(Boolean).map((t) => `<div class="admin-user-card__date">${t}</div>`).join('');
   out.innerHTML = `
     <div class="admin-user-card admin-report-card${r.revoked ? ' is-revoked' : ''}">
       <div class="admin-user-card__info">

@@ -3023,3 +3023,42 @@ input, select, textarea { transition: border-color 0.15s, box-shadow 0.15s; }
 .om-item__actions { display: flex; gap: 6px; margin-top: 4px; }
 .om-footer { display: flex; justify-content: flex-end; margin-top: 10px; }
 .om-footer .hidden { display: none; }
+
+/* ── Laudo emitido: número + cancelar (emissor) ── */
+.apr-issued {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border-hover);
+  border-radius: var(--radius-sm);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.apr-issued__cancel {
+  flex-shrink: 0;
+  background: none;
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  border-radius: var(--radius-sm);
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.apr-issued__cancel:hover { background: rgba(239, 68, 68, .1); }
+.apr-issued__cancel:disabled { opacity: .5; cursor: default; }
+.confirm-modal__input {
+  width: 100%;
+  box-sizing: border-box;
+  margin: -6px 0 16px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hover);
+  background: rgba(255,255,255,.04);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+}
